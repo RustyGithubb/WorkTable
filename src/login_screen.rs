@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::App;
-use eframe::egui::{self, Color32, ColorImage, CornerRadius, Key, Pos2, Rect, RichText, Sense, TextureHandle, vec2};
+use eframe::egui::{self, Color32, ColorImage, CornerRadius, Key, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, vec2};
 
 use crate::app::WorkTableApp;
 use crate::theme;
@@ -25,8 +25,18 @@ use crate::theme;
 const AVATAR_R: f32 = 52.0;
 /// Durée du fondu flou qui révèle l'app.
 const REVEAL_S: f32 = 0.7;
-/// Voile posé sur la première image de l'app (capturée puis floutée).
-const VEIL: f32 = 0.5;
+/// Passage de l'écran de connexion net à sa version floutée.
+const BLUR_IN_S: f32 = 0.3;
+/// Images de l'app dessinées sous le voile avant le fondu (mise en page, textures) : les premières
+/// sont lentes et incomplètes, elles ne doivent pas se voir ni manger la durée du fondu.
+const WARMUP_FRAMES: u32 = 3;
+/// Apparition du bloc de connexion (fondu + glissement).
+const APPEAR_S: f32 = 0.25;
+
+fn smoothstep(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
+}
 
 enum Stage {
     Login,
@@ -51,10 +61,22 @@ pub struct Gate {
     other: bool,
     form_watch: bool,
     avatar: Option<TextureHandle>,
-    // Fondu flou.
+    /// Début de l'apparition du bloc de connexion.
+    shown_at: Option<Instant>,
+    // Transition vers l'app : l'écran de connexion est capturé et flouté (voile), l'app se dessine
+    // dessous, puis le voile s'efface.
+    /// L'ouverture part de l'écran de connexion (sinon : redémarrage, écran « Ouverture… » uni).
+    leaving: bool,
+    /// Données prêtes (synchro de démarrage terminée), l'app peut être créée.
+    data_ready: bool,
     shot: Arc<Mutex<Option<ColorImage>>>,
     shot_asked: Option<Instant>,
-    reveal_tex: Option<TextureHandle>,
+    /// Capture abandonnée (rien au bout d'une seconde) : voile uni, une capture tardive est ignorée.
+    capture_given_up: bool,
+    /// Capture floutée de l'écran de connexion, et début de son apparition.
+    cover: Option<(TextureHandle, Instant)>,
+    /// Images de l'app déjà dessinées sous le voile, puis début du fondu.
+    reveal_frames: u32,
     reveal_start: Option<Instant>,
 }
 
@@ -81,14 +103,20 @@ impl Gate {
             other: false,
             form_watch: false,
             avatar: load_avatar(ctx),
+            shown_at: None,
+            leaving: false,
+            data_ready: false,
             shot: Default::default(),
             shot_asked: None,
-            reveal_tex: None,
+            capture_given_up: false,
+            cover: None,
+            reveal_frames: 0,
             reveal_start: None,
         };
         // Redémarrage juste après une connexion réussie (autre compte, sans compte) : on ouvre.
         if crate::sync::take_unlock_marker() {
             gate.open(true);
+            gate.leaving = false;
         }
         gate
     }
@@ -96,7 +124,12 @@ impl Gate {
     /// Connexion acceptée : synchronisation de démarrage (sauf si la connexion au serveur vient de
     /// la faire) et compte Google, puis chargement.
     fn open(&mut self, startup: bool) {
-        self.password.clear();
+        // Le mot de passe reste affiché (masqué) dans l'écran figé, puis est effacé à l'ouverture.
+        self.leaving = true;
+        self.data_ready = false;
+        self.shot_asked = None;
+        self.capture_given_up = false;
+        self.cover = None;
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             // Changements des autres postes appliqués avant le chargement des données.
@@ -159,12 +192,32 @@ impl Gate {
         }
 
         let busy = self.checking.is_some() || self.online || st.connecting;
-        let w = 380.0_f32.min(ui.available_width() - 32.0);
-        let top = (ui.available_height() * 0.16).max(40.0);
-        ui.add_space(top);
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(w);
-            match (&account, self.other) {
+        self.login_area(ctx, ui.max_rect().width(), account.as_ref(), configured, busy, false);
+    }
+
+    /// Bloc centré dans la fenêtre (même cadre que les panneaux superposés), qui apparaît par un
+    /// fondu avec un glissement de 12 px. `frozen` : affiché pendant l'ouverture, sans interaction.
+    fn login_area(&mut self, ctx: &egui::Context, avail: f32, account: Option<&crate::sync::Account>, configured: bool, busy: bool, frozen: bool) {
+        let w = 380.0_f32.min(avail - 96.0).max(200.0);
+        let shown = *self.shown_at.get_or_insert_with(Instant::now);
+        let p = (shown.elapsed().as_secs_f32() / APPEAR_S).min(1.0);
+        let k = smoothstep(p);
+        if p < 1.0 {
+            ctx.request_repaint();
+        }
+        egui::Area::new(egui::Id::unique("wt_login_box")).interactable(!frozen).anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 12.0 * (1.0 - k))).show(ctx, |ui| {
+            ui.multiply_opacity(k);
+            crate::search::overlay_frame().inner_margin(egui::Margin::same(28)).show(ui, |ui| {
+                ui.set_width(w);
+                ui.vertical_centered(|ui| self.login_box(ctx, ui, w, account, configured, busy));
+            });
+        });
+    }
+
+    /// Contenu du bloc de connexion : tout est centré, champs et boutons à la largeur `w`.
+    fn login_box(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, w: f32, account: Option<&crate::sync::Account>, configured: bool, busy: bool) {
+        {
+            match (account, self.other) {
                 // Compte de ce poste : image, nom, mot de passe si besoin, un bouton.
                 (Some(a), false) => {
                     let (rect, _) = ui.allocate_exact_size(vec2(2.0 * AVATAR_R, 2.0 * AVATAR_R), Sense::hover());
@@ -191,7 +244,8 @@ impl Gate {
                             egui::TextEdit::singleline(&mut self.password)
                                 .password(true)
                                 .hint_text(t!("Mot de passe", "Password"))
-                                .desired_width(260.0)
+                                .desired_width(w)
+                                .margin(egui::Margin::symmetric(10, 8))
                                 .font(egui::TextStyle::Body),
                         );
                         if !busy && !resp.has_focus() && self.password.is_empty() && self.error.is_none() {
@@ -201,9 +255,15 @@ impl Gate {
                         ui.add_space(8.0);
                     }
                     ui.add_enabled(!busy, egui::Checkbox::new(&mut self.remember, RichText::new(t!("Retenir mon compte", "Remember my account")).size(15.0)));
-                    ui.add_space(12.0);
+                    ui.add_space(16.0);
                     let ready = !busy && (!need_password || !self.password.is_empty());
-                    submit |= ui.add_enabled(ready, egui::Button::new(RichText::new(t!("Se connecter", "Sign in")).size(17.0)).min_size(vec2(200.0, 36.0))).clicked();
+                    // Bouton principal : fond plein, contrasté.
+                    let sign_in = egui::Button::new(RichText::new(t!("Se connecter", "Sign in")).size(16.0).strong().color(theme::BG()))
+                        .fill(theme::TEXT())
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(10))
+                        .min_size(vec2(w, 40.0));
+                    submit |= ui.add_enabled(ready, sign_in).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                     if !need_password && !busy && ui.input(|i| i.key_pressed(Key::Enter)) {
                         submit = true;
                     }
@@ -235,7 +295,7 @@ impl Gate {
                         }
                     }
                     if busy {
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         ui.add(egui::Spinner::new().size(16.0));
                     }
                 }
@@ -254,24 +314,39 @@ impl Gate {
             }
             if let Some(e) = &self.error {
                 ui.add_space(10.0);
-                ui.label(RichText::new(e.as_str()).color(theme::TODAY()));
+                ui.add(egui::Label::new(RichText::new(e.as_str()).color(theme::TODAY())).wrap());
             }
-            ui.add_space(22.0);
+
+            // Actions secondaires : filet, puis boutons de même largeur sur fond distinct.
+            ui.add_space(20.0);
+            let (line, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
+            ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, theme::BORDER()));
+            ui.add_space(16.0);
+            // Données sans compte : ouvertes ici, ou après redémarrage si un compte est ouvert.
+            // (Données sans compte qui portent un compte, reprise interrompue : pas de passe-droit.)
+            let local = crate::paths::profile() == crate::paths::LOCAL_PROFILE;
+            let other_label = account.is_some().then(|| if self.other { t!("← Mon compte", "← My account") } else { t!("Autre compte", "Another account") });
+            let without = !(local && account.is_some());
+            let n = other_label.is_some() as usize + without as usize;
+            let gap = 8.0;
+            let bw = if n > 1 { (w - gap) / 2.0 } else { w };
+            let secondary = |text: &str| {
+                egui::Button::new(RichText::new(text).size(14.0).color(theme::TEXT()))
+                    .fill(theme::SURFACE_HI())
+                    .stroke(Stroke::new(1.0, theme::BORDER()))
+                    .corner_radius(CornerRadius::same(10))
+                    .min_size(vec2(bw, 34.0))
+            };
             ui.horizontal(|ui| {
-                // Liens, centrés à peu près (largeur fixe estimée).
-                ui.add_space(((ui.available_width() - 330.0) / 2.0).max(0.0));
-                if account.is_some() {
-                    let label = if self.other { t!("← Mon compte", "← My account") } else { t!("Autre compte", "Another account") };
-                    if ui.add_enabled(!busy, egui::Button::new(label).frame(false)).clicked() {
-                        self.other = !self.other;
-                        self.error = None;
-                    }
-                    ui.label(RichText::new("·").color(theme::TEXT_FAINT()));
+                ui.spacing_mut().item_spacing.x = gap;
+                if let Some(label) = other_label
+                    && ui.add_enabled(!busy, secondary(label)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
+                    self.other = !self.other;
+                    self.error = None;
                 }
-                // Données sans compte : ouvertes ici, ou après redémarrage si un compte est ouvert.
-                // (Données sans compte qui portent un compte, reprise interrompue : pas de passe-droit.)
-                let local = crate::paths::profile() == crate::paths::LOCAL_PROFILE;
-                if !(local && account.is_some()) && ui.add_enabled(!busy, egui::Button::new(t!("Continuer sans compte", "Continue without an account")).frame(false)).clicked() {
+                if without && ui.add_enabled(!busy, secondary(t!("Continuer sans compte", "Continue without an account"))).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
                     if local {
                         self.open(true);
                     } else {
@@ -279,7 +354,7 @@ impl Gate {
                     }
                 }
             });
-        });
+        }
     }
 
     fn connect_online(&mut self, account: Option<&crate::sync::Account>) {
@@ -288,13 +363,15 @@ impl Gate {
         crate::sync::connect(a.server.clone(), a.login.clone(), self.password.clone(), None);
     }
 
-    /// Fondu flou par-dessus l'app qui vient d'être dessinée.
-    fn reveal(&mut self, ctx: &egui::Context, screen: Rect) {
-        let paint = |ctx: &egui::Context, f: &dyn Fn(&egui::Painter)| {
-            egui::Area::new(egui::Id::unique("wt_login_reveal")).order(egui::Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| f(ui.painter()));
-        };
-        // 1. Première image de l'app, sous un voile : capturée puis floutée hors de l'interface.
-        if self.shot_asked.is_none() {
+    /// Pendant l'ouverture : capture de l'écran de connexion figé (celui de cette image), floutée
+    /// hors de l'interface ; puis création de l'app quand les données et le voile sont prêts.
+    fn opening(&mut self, ctx: &egui::Context) {
+        if let Stage::Opening(rx) = &self.stage
+            && !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+        {
+            self.data_ready = true;
+        }
+        if self.leaving && self.shot_asked.is_none() {
             self.shot_asked = Some(Instant::now());
             let slot = self.shot.clone();
             let c = ctx.clone();
@@ -308,37 +385,68 @@ impl Gate {
                 });
             });
         }
-        if let Some(img) = self.shot.lock().ok().and_then(|mut s| s.take()) {
-            self.reveal_tex = Some(ctx.load_texture("wt_login_reveal", img, egui::TextureOptions::LINEAR));
-            self.reveal_start = Some(Instant::now());
+        if self.cover.is_none() && self.shot_asked.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
+            self.capture_given_up = true;
         }
-        let veil = theme::BG().gamma_multiply(VEIL);
-        match (&self.reveal_tex, self.reveal_start) {
-            // 2. Capture floutée, qui s'efface et laisse l'app nette.
-            (Some(t), Some(start)) => {
-                let p = (start.elapsed().as_secs_f32() / REVEAL_S).min(1.0);
-                let k = 1.0 - p * p * (3.0 - 2.0 * p);
-                let id = t.id();
-                paint(ctx, &|painter| {
-                    painter.image(id, screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE.gamma_multiply(k));
-                });
-                if p >= 1.0 {
-                    self.stage = Stage::Done;
-                    self.reveal_tex = None;
+        if let Some(img) = self.shot.lock().ok().and_then(|mut s| s.take())
+            && !self.capture_given_up
+        {
+            self.cover = Some((ctx.load_texture("wt_login_cover", img, egui::TextureOptions::LINEAR), Instant::now()));
+        }
+        // L'app n'est créée qu'une fois le voile complètement posé : sa création (lourde) et ses
+        // premières images restent cachées, sans à-coup visible.
+        let covered = !self.leaving || self.capture_failed() || self.cover.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs_f32() >= BLUR_IN_S);
+        if self.data_ready && covered {
+            self.password.clear();
+            self.app = Some(WorkTableApp::new(ctx));
+            self.stage = Stage::Reveal;
+            self.reveal_frames = 0;
+            self.reveal_start = None;
+        }
+    }
+
+    /// Capture impossible (rien au bout d'une seconde) : voile uni à la place.
+    fn capture_failed(&self) -> bool {
+        self.capture_given_up
+    }
+
+    /// Voile de transition, par-dessus tout : capture floutée de l'écran de connexion (ou fond uni)
+    /// d'opacité `alpha`, avec la roue et « Ouverture… » d'opacité `label`.
+    fn paint_cover(&self, ctx: &egui::Context, screen: Rect, alpha: f32, label: f32) {
+        egui::Area::new(egui::Id::unique("wt_login_cover")).order(egui::Order::Tooltip).fixed_pos(screen.min).interactable(false).show(ctx, |ui| {
+            match &self.cover {
+                Some((t, _)) => {
+                    ui.painter().image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE.gamma_multiply(alpha));
                 }
-                ctx.request_repaint();
-            }
-            // En attendant le flou : voile (capture impossible au bout d'une seconde : on montre l'app).
-            _ => {
-                if self.shot_asked.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {
-                    self.stage = Stage::Done;
-                } else {
-                    paint(ctx, &|painter| {
-                        painter.rect_filled(screen, CornerRadius::ZERO, veil);
-                    });
-                    ctx.request_repaint();
+                None => {
+                    ui.painter().rect_filled(screen, CornerRadius::ZERO, theme::BG().gamma_multiply(alpha));
                 }
             }
+            if label > 0.0 {
+                ui.multiply_opacity(label);
+                let c = screen.center();
+                egui::Spinner::new().size(22.0).paint_at(ui, Rect::from_center_size(c, vec2(22.0, 22.0)));
+                ui.painter().text(c + vec2(0.0, 22.0), egui::Align2::CENTER_TOP, t!("Ouverture…", "Opening…"), egui::FontId::proportional(14.0), theme::TEXT_MUTED());
+            }
+        });
+    }
+
+    /// L'app est dessinée sous le voile : quelques images d'attente (mise en page), puis le voile
+    /// s'efface sur toute sa durée ; « Ouverture… » disparaît dans la première moitié.
+    fn reveal(&mut self, ctx: &egui::Context, screen: Rect) {
+        self.reveal_frames += 1;
+        let alpha = if self.reveal_frames <= WARMUP_FRAMES {
+            1.0
+        } else {
+            let start = *self.reveal_start.get_or_insert_with(Instant::now);
+            1.0 - smoothstep(start.elapsed().as_secs_f32() / REVEAL_S)
+        };
+        self.paint_cover(ctx, screen, alpha, ((alpha - 0.5) * 2.0).clamp(0.0, 1.0));
+        if alpha <= 0.0 {
+            self.stage = Stage::Done;
+            self.cover = None;
+        } else {
+            ctx.request_repaint();
         }
     }
 }
@@ -366,12 +474,9 @@ impl App for Gate {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let screen = ui.max_rect();
-        // Données chargées : l'app est créée (dans le fil de l'interface).
-        if let Stage::Opening(rx) = &self.stage
-            && !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
-        {
-            self.app = Some(WorkTableApp::new(&ctx));
-            self.stage = Stage::Reveal;
+        // Données chargées et voile posé : l'app est créée (dans le fil de l'interface).
+        if matches!(self.stage, Stage::Opening(_)) {
+            self.opening(&ctx);
         }
         if let Some(app) = &mut self.app {
             app.ui(ui, frame);
@@ -386,13 +491,17 @@ impl App for Gate {
         match self.stage {
             Stage::Login => self.login_ui(&ctx, ui),
             _ => {
-                ui.add_space(ui.available_height() * 0.42);
-                ui.vertical_centered(|ui| {
-                    ui.add(egui::Spinner::new().size(22.0));
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(t!("Ouverture…", "Opening…")).color(theme::TEXT_MUTED()));
-                });
-                ctx.request_repaint_after(Duration::from_millis(100));
+                // Écran de connexion figé (roue dans le bloc), qui passe en douceur à sa version
+                // floutée dès qu'elle est prête ; sans capture (redémarrage) : fond uni.
+                let blur_in = self.cover.as_ref().map_or(0.0, |(_, t)| smoothstep(t.elapsed().as_secs_f32() / BLUR_IN_S));
+                let frozen = self.leaving && blur_in < 1.0 && !self.capture_failed();
+                if frozen {
+                    let account = crate::sync::Account::load();
+                    self.login_area(&ctx, screen.width(), account.as_ref(), crate::sync::configured(), true, true);
+                }
+                let k = if frozen { blur_in } else { 1.0 };
+                self.paint_cover(&ctx, screen, k, k);
+                ctx.request_repaint();
             }
         }
     }

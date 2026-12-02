@@ -177,11 +177,14 @@ enum Scope {
     Drive,
     Sheets,
     Docs,
+    Pdf,
+    Png,
+    Folder,
     Notes,
 }
 
 /// Mots-clés (et abréviations) de chaque catégorie, puis son nom affiché.
-const SCOPES: [(Scope, &[&str], &str, &str); 8] = [
+const SCOPES: [(Scope, &[&str], &str, &str); 11] = [
     (Scope::Hpp, &["hyperplanning", "hpp", "hp"], "HyperPlanning", "HyperPlanning"),
     (Scope::Calendar, &["calendrier", "calendar", "agenda", "cal"], "Calendrier", "Calendar"),
     (Scope::Messages, &["messages", "message", "msg", "chat"], "Messages", "Messages"),
@@ -189,6 +192,9 @@ const SCOPES: [(Scope, &[&str], &str, &str); 8] = [
     (Scope::Drive, &["drive", "drv"], "Drive", "Drive"),
     (Scope::Sheets, &["sheets", "sheet", "gsheet", "gsheets", "tableur", "sht"], "Sheets", "Sheets"),
     (Scope::Docs, &["docs", "doc", "gdoc", "gdocs"], "Docs", "Docs"),
+    (Scope::Pdf, &["pdf"], "PDF", "PDF"),
+    (Scope::Png, &["png"], "PNG", "PNG"),
+    (Scope::Folder, &["folder", "folders"], "Dossiers", "Folders"),
     (Scope::Notes, &["notes", "note", "nt"], "Notes", "Notes"),
 ];
 
@@ -218,6 +224,9 @@ fn in_scope(h: &Hit, scope: Scope) -> bool {
         Scope::Drive => matches!(h.target, Target::Drive(_) | Target::Tab(Tab::Files)),
         Scope::Sheets => drive_mime(|m| m == "application/vnd.google-apps.spreadsheet" || m.contains("sheet") || m.contains("excel") || m.contains("csv")),
         Scope::Docs => drive_mime(|m| m == "application/vnd.google-apps.document" || m.contains("word")),
+        Scope::Pdf => drive_mime(|m| m == "application/pdf"),
+        Scope::Png => drive_mime(|m| m == "image/png"),
+        Scope::Folder => drive_mime(|m| m == crate::google::drive::FOLDER),
         Scope::Notes => matches!(h.target, Target::Note(_) | Target::NewNote | Target::Tab(Tab::Notes)),
     }
 }

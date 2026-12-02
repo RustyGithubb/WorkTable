@@ -113,7 +113,14 @@ impl InlineImages {
 }
 
 fn fetch(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
-    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    // Beaucoup d'hébergeurs d'images (CDN des newsletters) refusent les clients sans
+    // en-têtes de navigateur : on se présente comme tel.
+    let resp = agent
+        .get(url)
+        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        .set("Accept", "image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8")
+        .call()
+        .map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     resp.into_reader().take(MAX_REMOTE).read_to_end(&mut buf).map_err(|e| e.to_string())?;
     Ok(buf)

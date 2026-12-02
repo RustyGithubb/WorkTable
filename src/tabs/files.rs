@@ -49,10 +49,27 @@ pub struct DriveState {
     /// Dossiers et fichiers mis en favoris (copie locale, dans l'ordre d'ajout).
     favorites: Vec<DriveFile>,
     favorites_loaded: bool,
+    /// Ordre et couleurs des Drives partagés dans la navigation.
+    layout: DriveLayout,
+    /// Drive partagé en cours de déplacement (index dans la liste affichée).
+    drag: Option<usize>,
+}
+
+/// Réglages de la navigation : ordre des Drives partagés (glisser-déposer) et couleur de chacun.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct DriveLayout {
+    #[serde(default)]
+    order: Vec<String>,
+    #[serde(default)]
+    colors: HashMap<String, [u8; 3]>,
 }
 
 fn favorites_path() -> std::path::PathBuf {
     crate::paths::config().join("drive_favorites.json")
+}
+
+fn layout_path() -> std::path::PathBuf {
+    crate::paths::config().join("drive_layout.json")
 }
 
 fn run(acc: &Account, f: impl FnOnce(&crate::google::Session) -> Result<DriveEvent, String> + Send + 'static) {
@@ -78,6 +95,35 @@ impl DriveState {
         }
         self.favorites_loaded = true;
         self.favorites = std::fs::read_to_string(favorites_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        self.layout = std::fs::read_to_string(layout_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    }
+
+    /// Drives partagés dans l'ordre choisi (les nouveaux à la fin, dans l'ordre de Drive).
+    fn ordered_drives(&self) -> Vec<SharedDrive> {
+        let mut v = self.drives.clone();
+        v.sort_by_key(|d| self.layout.order.iter().position(|x| *x == d.id).unwrap_or(usize::MAX));
+        v
+    }
+
+    /// Déplace le Drive `from` avant la position `to` de la liste affichée.
+    fn move_drive(&mut self, shown: &[SharedDrive], from: usize, to: usize) {
+        let mut ids: Vec<String> = shown.iter().map(|d| d.id.clone()).collect();
+        if from >= ids.len() {
+            return;
+        }
+        let id = ids.remove(from);
+        let to = if to > from { to - 1 } else { to };
+        ids.insert(to.min(ids.len()), id);
+        self.layout.order = ids;
+        crate::paths::save_json(&layout_path(), &self.layout);
+    }
+
+    fn set_drive_color(&mut self, id: String, color: Option<[u8; 3]>) {
+        match color {
+            Some(c) => self.layout.colors.insert(id, c),
+            None => self.layout.colors.remove(&id),
+        };
+        crate::paths::save_json(&layout_path(), &self.layout);
     }
 
     fn save_favorites(&self) {
@@ -541,14 +587,56 @@ fn side(ui: &mut egui::Ui, st: &mut DriveState, acc: &Account) {
         ui.add_space(10.0);
         ui.label(RichText::new(t!("DRIVES PARTAGÉS", "SHARED DRIVES")).small().strong().color(theme::TEXT_MUTED()));
         ui.add_space(4.0);
+        let drives = st.ordered_drives();
+        let mut moved = None;
+        let mut recolor = None;
         egui::ScrollArea::vertical().id_salt("drive_shared_drives").auto_shrink([false, false]).show(ui, |ui| {
-            for d in st.drives.clone() {
+            let mut rects = Vec::new();
+            for (i, d) in drives.iter().enumerate() {
                 let src = Source::SharedDrive(d.id.clone());
-                if nav_row(ui, "🏢", &d.name, cur == src, &mut hl).clicked() {
+                let color = st.layout.colors.get(&d.id).copied();
+                let r = drive_card(ui, &d.name, color, cur == src, st.drag == Some(i));
+                if r.drag_started() {
+                    st.drag = Some(i);
+                }
+                if r.clicked() {
                     go = Some(src);
+                }
+                r.context_menu(|ui| {
+                    if let Some(c) = color_menu(ui, &d.name, color) {
+                        recolor = Some((d.id.clone(), c));
+                        ui.close();
+                    }
+                });
+                rects.push(r.rect);
+                ui.add_space(4.0);
+            }
+            // Glisser-déposer : ligne d'insertion sous le pointeur, déplacement au relâchement.
+            if let Some(from) = st.drag {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                let pointer = ui.ctx().pointer_interact_pos();
+                let to = pointer.map(|p| rects.iter().position(|r| p.y < r.center().y).unwrap_or(rects.len()));
+                if let (Some(to), Some(first), Some(last)) = (to, rects.first(), rects.last()) {
+                    let y = if to < rects.len() { rects[to].top() - 2.0 } else { last.bottom() + 2.0 };
+                    ui.painter().hline(first.left()..=first.right(), y, Stroke::new(2.0, theme::TEXT()));
+                }
+                if ui.input(|i| i.pointer.any_released()) {
+                    st.drag = None;
+                    if let Some(to) = to
+                        && to != from
+                        && to != from + 1
+                    {
+                        moved = Some((from, to));
+                    }
                 }
             }
         });
+        if let Some((from, to)) = moved {
+            st.move_drive(&drives, from, to);
+        }
+        if let Some((id, c)) = recolor {
+            st.set_drive_color(id, c);
+        }
     }
     hl.end(ui, crate::theme::gray(0x2A), 8.0);
     if let Some(s) = go {
@@ -573,7 +661,11 @@ impl DriveState {
 }
 
 fn nav_row(ui: &mut egui::Ui, icon: &str, text: &str, active: bool, hl: &mut Liquid) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let w = ui.available_width();
+    let color = if active { theme::TEXT() } else { theme::TEXT_MUTED() };
+    // Titre trop long : retour à la ligne (la ligne s'agrandit).
+    let g = ui.painter().layout(text.to_string(), FontId::proportional(14.0), color, (w - 40.0).max(40.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 14.0).max(32.0)), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let p = ui.painter();
     if active {
@@ -581,11 +673,62 @@ fn nav_row(ui: &mut egui::Ui, icon: &str, text: &str, active: bool, hl: &mut Liq
     } else if resp.hovered() {
         p.rect_filled(rect, CornerRadius::same(6), crate::theme::overlay(7));
     }
-    crate::emoji_img::paint(p, Rect::from_center_size(Pos2::new(rect.left() + 16.0, rect.center().y), vec2(16.0, 16.0)), icon, theme::TEXT());
-    let color = if active { theme::TEXT() } else { theme::TEXT_MUTED() };
-    let g = one_line(p, text, FontId::proportional(14.0), color, rect.width() - 40.0);
-    p.galley(Pos2::new(rect.left() + 32.0, rect.center().y - g.size().y / 2.0), g, color);
+    let first_line = rect.top() + 7.0 + g.rows.first().map_or(16.0, |r| r.size.y) / 2.0;
+    crate::emoji_img::paint(p, Rect::from_center_size(Pos2::new(rect.left() + 16.0, first_line), vec2(16.0, 16.0)), icon, theme::TEXT());
+    p.galley(Pos2::new(rect.left() + 32.0, rect.top() + 7.0), g, color);
     resp
+}
+
+/// Drive partagé : encadré sur son propre fond (couleur choisie au clic droit), titre sur
+/// plusieurs lignes si besoin, déplaçable par glisser-déposer.
+fn drive_card(ui: &mut egui::Ui, name: &str, color: Option<[u8; 3]>, active: bool, dragged: bool) -> egui::Response {
+    let w = ui.available_width();
+    // Texte toujours en couleur pleine : le fond teinté reste léger pour garder le contraste.
+    let g = ui.painter().layout(name.to_string(), FontId::proportional(14.0), theme::TEXT(), (w - 44.0).max(40.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, (g.size().y + 16.0).max(34.0)), Sense::click_and_drag());
+    let resp = resp
+        .on_hover_cursor(if dragged { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand })
+        .on_hover_text(t!("Clic droit : couleur · glisser pour changer l'ordre", "Right-click: colour · drag to reorder"));
+    let tint = |a: u8| color.map(|c| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], a));
+    let mut fill = tint(if active { 70 } else { 40 }).unwrap_or(if active { theme::SURFACE_HI() } else { crate::theme::overlay(5) });
+    if resp.hovered() && !active {
+        fill = tint(55).unwrap_or(crate::theme::overlay(10));
+    }
+    let stroke = if active { Stroke::new(1.5, theme::TEXT()) } else { Stroke::new(1.0, tint(150).unwrap_or(theme::BORDER())) };
+    let p = ui.painter();
+    let opacity = if dragged { 0.5 } else { 1.0 };
+    p.rect(rect, CornerRadius::same(8), fill.gamma_multiply(opacity), stroke, egui::StrokeKind::Inside);
+    let first_line = rect.top() + 8.0 + g.rows.first().map_or(16.0, |r| r.size.y) / 2.0;
+    crate::emoji_img::paint(p, Rect::from_center_size(Pos2::new(rect.left() + 18.0, first_line), vec2(16.0, 16.0)), "🏢", theme::TEXT());
+    p.galley(Pos2::new(rect.left() + 34.0, rect.top() + 8.0), g, theme::TEXT().gamma_multiply(opacity));
+    resp
+}
+
+/// Menu clic droit : couleur du Drive partagé. `Some(None)` = retirer la couleur.
+fn color_menu(ui: &mut egui::Ui, name: &str, current: Option<[u8; 3]>) -> Option<Option<[u8; 3]>> {
+    let mut pick = None;
+    ui.set_min_width(220.0);
+    ui.label(RichText::new(name).small().color(theme::TEXT_MUTED()));
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for c in crate::tabs::mail::groups::PALETTE {
+            let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(r, CornerRadius::same(6), Color32::from_rgb(c[0], c[1], c[2]));
+            if current == Some(c) || resp.hovered() {
+                ui.painter().rect_stroke(r.expand(2.0), CornerRadius::same(8), Stroke::new(1.5, theme::TEXT()), egui::StrokeKind::Outside);
+            }
+            if resp.clicked() {
+                pick = Some(Some(c));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    if ui.add_enabled(current.is_some(), egui::Button::new(t!("Aucune couleur", "No colour"))).clicked() {
+        pick = Some(None);
+    }
+    pick
 }
 
 fn title_of(st: &DriveState, s: &Source) -> String {

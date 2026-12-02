@@ -858,23 +858,7 @@ fn compose_window(ui: &mut egui::Ui, mail: &mut MailState, acc: &Account, action
         let sig_blocks = d.signature.as_deref().map(crate::google::html::from_html).unwrap_or_default();
         mail.inline.request_blocks(acc, "signature", &sig_blocks, |_| None);
         let inline_imgs = &mut mail.inline;
-        let mut preview = |ui: &mut egui::Ui| {
-            let ctx = ui.ctx().clone();
-            for (i, b) in sig_blocks.iter().enumerate() {
-                match b {
-                    BodyBlock::Para(p) => {
-                        if let (Some(url), _) = rich_para(ui, p) {
-                            let _ = webbrowser::open(&url);
-                        }
-                    }
-                    BodyBlock::Image { src, alt, width, height, max_width, align, link } => {
-                        let key = inline::key("signature", i, src);
-                        let spec = ImageSpec { width: *width, height: *height, max_width: *max_width, align: *align };
-                        body_image(ui, inline_imgs.get(&ctx, &key), alt, spec, link.as_deref());
-                    }
-                }
-            }
-        };
+        let mut preview = |ui: &mut egui::Ui| render_body(ui, &sig_blocks, "signature", inline_imgs, None);
         mail.editor.save_label = mail.drafts.label(d);
         match composer::show(ui, d, &mut mail.editor, mail.sending, &mail.contacts, &mail.signatures, &mut preview) {
             Some(composer::Out::Send) => actions.push(Action::Send),
@@ -887,6 +871,13 @@ fn compose_window(ui: &mut egui::Ui, mail: &mut MailState, acc: &Account, action
 }
 
 fn reading_pane(ui: &mut egui::Ui, mail: &mut MailState, email: &str, list_hidden: bool, toggle_list: &mut bool, actions: &mut Vec<Action>) {
+    // Ctrl + molette au-dessus du volet : taille du texte des mails.
+    if ui.rect_contains_pointer(ui.max_rect()) {
+        let (cmd, dz) = ui.input(|i| (i.modifiers.command, i.zoom_delta()));
+        if cmd && dz != 1.0 {
+            set_body_zoom(ui.ctx(), body_zoom(ui.ctx()) * dz);
+        }
+    }
     // Bouton pour masquer / réafficher la liste des mails.
     ui.horizontal(|ui| {
         let (label, tip) = if list_hidden {
@@ -896,6 +887,15 @@ fn reading_pane(ui: &mut egui::Ui, mail: &mut MailState, email: &str, list_hidde
         };
         if ui.add(egui::Button::new(RichText::new(label).small().color(theme::TEXT_MUTED())).frame(false)).on_hover_text(tip).clicked() {
             *toggle_list = true;
+        }
+        let zoom = body_zoom(ui.ctx());
+        if (zoom - 1.0).abs() > 0.01 {
+            let r = ui
+                .add(egui::Button::new(RichText::new(tf!("Texte {} %", "Text {} %", (zoom * 100.0).round())).small().color(theme::TEXT_MUTED())).frame(false))
+                .on_hover_text(t!("Ctrl + molette pour ajuster · clic : taille normale", "Ctrl + wheel to adjust · click: normal size"));
+            if r.clicked() {
+                set_body_zoom(ui.ctx(), 1.0);
+            }
         }
     });
     if mail.opening.is_some() {
@@ -1064,30 +1064,7 @@ fn reading_pane(ui: &mut egui::Ui, mail: &mut MailState, email: &str, list_hidde
         ui.separator();
         ui.add_space(6.0);
         {
-            let ctx = ui.ctx().clone();
-            for (i, block) in m.blocks.iter().enumerate() {
-                match block {
-                    BodyBlock::Para(p) => {
-                        let (url, rect) = rich_para(ui, p);
-                        if let Some(url) = url {
-                            let _ = webbrowser::open(&url);
-                        }
-                        if rect.is_positive() {
-                            jump_target(ui, &mut mail.jump, &mut mail.flash, DocTarget::Block(i), rect, theme::LINK());
-                        }
-                    }
-                    BodyBlock::Image { src, alt, width, height, max_width, align, link } => {
-                        let key = inline::key(&m.summary.id, i, src);
-                        let spec = ImageSpec { width: *width, height: *height, max_width: *max_width, align: *align };
-                        if body_image(ui, mail.inline.get(&ctx, &key), alt, spec, link.as_deref())
-                            && let Some(url) = link
-                        {
-                            let _ = webbrowser::open(url);
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-            }
+            render_body(ui, &m.blocks, &m.summary.id, &mut mail.inline, Some((&mut mail.jump, &mut mail.flash)));
 
             // Pièces jointes en bas du mail (aperçu, ouverture, ou lien Gmail en dernier recours).
             let listed: Vec<&Attachment> = m.listed_attachments().collect();
@@ -1155,26 +1132,7 @@ fn thread_card(
                 ui.add(egui::Label::new(RichText::new(tf!("À : {}", "To: {}", t.to)).small().color(theme::TEXT_MUTED())).wrap());
             }
             ui.add_space(6.0);
-            let ctx = ui.ctx().clone();
-            for (i, block) in t.blocks.iter().enumerate() {
-                match block {
-                    BodyBlock::Para(p) => {
-                        if let (Some(url), _) = rich_para(ui, p) {
-                            let _ = webbrowser::open(&url);
-                        }
-                    }
-                    BodyBlock::Image { src, alt, width, height, max_width, align, link } => {
-                        let key = inline::key(&s.id, i, src);
-                        let spec = ImageSpec { width: *width, height: *height, max_width: *max_width, align: *align };
-                        if body_image(ui, inline_imgs.get(&ctx, &key), alt, spec, link.as_deref())
-                            && let Some(url) = link
-                        {
-                            let _ = webbrowser::open(url);
-                        }
-                    }
-                }
-                ui.add_space(4.0);
-            }
+            render_body(ui, &t.blocks, &s.id, inline_imgs, None);
             let listed: Vec<&Attachment> = t.listed_attachments().collect();
             if !listed.is_empty() {
                 ui.add_space(6.0);
@@ -1338,29 +1296,245 @@ fn sender_menu(ui: &mut egui::Ui, book: &contacts::Contacts, from: &str, actions
 /// Paragraphe mis en forme (gras, italique, souligné, barré, taille, alignement,
 /// liens cliquables, citations, listes). Renvoie l'URL d'un lien cliqué.
 pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
-    const BASE: f32 = 14.0;
+    rich_para_ex(ui, p, BODY_SIZE, 0.0)
+}
+
+/// Taille du texte d'un mail à 100 %.
+const BODY_SIZE: f32 = 14.0;
+/// Largeur de lecture maximale (lignes trop longues = lecture pénible).
+const READ_WIDTH: f32 = 760.0;
+
+/// Zoom du texte des mails (Ctrl + molette), mémorisé entre deux lancements.
+fn body_zoom(ctx: &egui::Context) -> f32 {
+    ctx.data_mut(|d| *d.get_persisted_mut_or(egui::Id::unique("mail_body_zoom"), 1.0f32))
+}
+
+fn set_body_zoom(ctx: &egui::Context, z: f32) {
+    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("mail_body_zoom"), z.clamp(0.7, 2.0)));
+}
+
+/// Corps d'un mail : paragraphes, images (côte à côte quand elles partagent une ligne),
+/// filets et historique cité replié derrière « ··· ». `owner` = identifiant du mail
+/// (clés des images, état du repli) ; `jump` = défilement vers un document (mail ouvert).
+#[allow(clippy::type_complexity)]
+fn render_body(
+    ui: &mut egui::Ui,
+    blocks: &[BodyBlock],
+    owner: &str,
+    inline_imgs: &mut inline::InlineImages,
+    mut jump: Option<(&mut Option<DocTarget>, &mut Option<(DocTarget, std::time::Instant)>)>,
+) {
+    let ctx = ui.ctx().clone();
+    let base = BODY_SIZE * body_zoom(&ctx);
+    let fold_id = egui::Id::unique(("mail_fold", owner));
+    let mut history_shown = ctx.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(false);
+    let fold_at = blocks.iter().position(|b| matches!(b, BodyBlock::Fold));
+    // Un lien de téléchargement dans l'historique : on le déplie pour pouvoir y aller.
+    if let (Some(f), Some((j, _))) = (fold_at, jump.as_ref())
+        && matches!(j.as_ref(), Some(DocTarget::Block(t)) if *t > f)
+    {
+        history_shown = true;
+        ctx.data_mut(|d| d.insert_temp(fold_id, true));
+    }
+
+    let full = ui.available_width();
+    let w = full.min(READ_WIDTH);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(((full - w) / 2.0).floor().max(0.0));
+        ui.vertical(|ui| {
+            ui.set_max_width(w);
+            let para_at = |i: usize| match blocks.get(i) {
+                Some(BodyBlock::Para(p)) => Some(p),
+                _ => None,
+            };
+            let mut i = 0;
+            while i < blocks.len() {
+                match &blocks[i] {
+                    BodyBlock::Fold => {
+                        ui.add_space(2.0);
+                        let tip = if history_shown {
+                            t!("Masquer l'historique", "Hide the history")
+                        } else {
+                            t!("Afficher l'historique de la conversation", "Show the conversation history")
+                        };
+                        let r = ui
+                            .add(
+                                egui::Button::new(RichText::new("···").strong().color(theme::TEXT_MUTED()))
+                                    .fill(theme::SURFACE_HI())
+                                    .stroke(Stroke::new(1.0, theme::BORDER()))
+                                    .corner_radius(CornerRadius::same(255))
+                                    .min_size(vec2(34.0, 16.0)),
+                            )
+                            .on_hover_text(tip)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.clicked() {
+                            history_shown = !history_shown;
+                            ctx.data_mut(|d| d.insert_temp(fold_id, history_shown));
+                        }
+                        ui.add_space(6.0);
+                        if !history_shown {
+                            break;
+                        }
+                    }
+                    BodyBlock::Rule => {
+                        ui.add_space(6.0);
+                        let x = ui.max_rect().x_range();
+                        let y = ui.cursor().top();
+                        ui.painter().hline(x.min..=(x.max - 14.0), y, Stroke::new(1.0, theme::BORDER()));
+                        ui.add_space(10.0);
+                    }
+                    BodyBlock::Para(p) => {
+                        let heading = p.runs.iter().find(|r| !r.text.trim().is_empty()).is_some_and(|r| r.bold && r.scale >= 1.15);
+                        if heading && i > 0 {
+                            ui.add_space(base * 0.5);
+                        }
+                        // Espace après : serré entre deux éléments de liste, rien après une ligne vide.
+                        let next = para_at(i + 1);
+                        let gap = if p.runs.is_empty() {
+                            0.0
+                        } else if p.bullet.is_some() && next.is_some_and(|n| n.bullet.is_some()) {
+                            2.0
+                        } else {
+                            6.0
+                        };
+                        // Barres de citation continues jusqu'au paragraphe cité suivant.
+                        let extend = if p.quote > 0 && next.is_some_and(|n| n.quote >= p.quote) { gap } else { 0.0 };
+                        let (url, rect) = rich_para_ex(ui, p, base, extend);
+                        if let Some(url) = url {
+                            let _ = webbrowser::open(&url);
+                        }
+                        if rect.is_positive()
+                            && let Some((j, f)) = jump.as_mut()
+                        {
+                            jump_target(ui, j, f, DocTarget::Block(i), rect, theme::LINK());
+                        }
+                        ui.add_space(gap);
+                    }
+                    BodyBlock::Image { row, .. } => {
+                        // Images consécutives sur la même ligne : côte à côte.
+                        let mut end = i + 1;
+                        while matches!(blocks.get(end), Some(BodyBlock::Image { row: r, .. }) if r == row) {
+                            end += 1;
+                        }
+                        if let Some(url) = image_row(ui, &ctx, &blocks[i..end], i, owner, inline_imgs) {
+                            let _ = webbrowser::open(&url);
+                        }
+                        ui.add_space(6.0);
+                        i = end;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        });
+    });
+}
+
+/// Un lien dont le texte affiche une adresse web différente de sa vraie destination.
+fn deceptive_link(text: &str, url: &str) -> Option<(String, String)> {
+    fn host(s: &str) -> Option<String> {
+        let s = s.trim().to_ascii_lowercase();
+        let s = s.split_once("://").map(|(_, r)| r.to_string()).unwrap_or(s);
+        let h = s.split(['/', '?', '#', ':']).next()?.trim_start_matches("www.").to_string();
+        let tld = h.rsplit('.').next()?;
+        (h.contains('.') && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()) && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')).then_some(h)
+    }
+    let t = text.trim();
+    let tl = t.to_ascii_lowercase();
+    // Seul un texte qui ressemble à une adresse complète compte (pas « Node.js », « site.fr »).
+    if t.contains(char::is_whitespace) || !(tl.starts_with("http") || tl.starts_with("www.")) || !url.to_ascii_lowercase().starts_with("http") {
+        return None;
+    }
+    let (th, uh) = (host(t)?, host(url)?);
+    let related = th == uh || uh.ends_with(&format!(".{th}")) || th.ends_with(&format!(".{uh}"));
+    (!related).then_some((th, uh))
+}
+
+fn link_hover(text: &str, url: &str) -> String {
+    match deceptive_link(text, url) {
+        Some((th, uh)) => tf!("⚠ Le texte affiche « {th} » mais le lien mène à {uh}\n{url}", "⚠ The text shows “{th}” but the link goes to {uh}\n{url}"),
+        None => url.to_string(),
+    }
+}
+
+/// Lien présenté comme un bouton par l'expéditeur : pastille cliquable.
+fn button_para(ui: &mut egui::Ui, p: &Para, base: f32, indent: f32) -> Option<(Option<String>, Rect)> {
+    let runs: Vec<_> = p.runs.iter().filter(|r| !r.text.trim().is_empty()).collect();
+    let first = runs.first()?;
+    if !runs.iter().all(|r| r.button && r.link == first.link) {
+        return None;
+    }
+    let url = first.link.clone()?;
+    let text = runs.iter().map(|r| r.text.trim()).collect::<Vec<_>>().join(" ");
+    let font = theme::editor_font(base * first.scale.clamp(0.9, 1.3), true);
+    let width = (ui.available_width() - indent - 14.0).max(60.0);
+    let galley = ui.painter().layout(text.clone(), font, theme::TEXT(), width - 32.0);
+    let size = galley.size() + vec2(32.0, 14.0);
+    let offset = match p.align {
+        HAlign::Center => (width - size.x) / 2.0,
+        HAlign::Right => width - size.x,
+        _ => 0.0,
+    }
+    .max(0.0);
+    let mut clicked = None;
+    let mut rect = Rect::NOTHING;
+    ui.horizontal(|ui| {
+        ui.add_space(indent + offset);
+        let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(link_hover(&text, &url));
+        let fill = if resp.hovered() { theme::overlay(14) } else { theme::SURFACE_HI() };
+        ui.painter().rect(r, CornerRadius::same(255), fill, Stroke::new(1.0, if resp.hovered() { theme::TEXT_MUTED() } else { theme::BORDER() }), egui::StrokeKind::Inside);
+        ui.painter().galley(r.center() - galley.size() / 2.0, galley, theme::TEXT());
+        if resp.clicked() {
+            clicked = Some(url.clone());
+        }
+        rect = r;
+    });
+    Some((clicked, rect))
+}
+
+/// Paragraphe à la taille `base` ; `bar_extend` prolonge les barres de citation vers le bas
+/// (jusqu'au paragraphe cité suivant).
+fn rich_para_ex(ui: &mut egui::Ui, p: &Para, base: f32, bar_extend: f32) -> (Option<String>, Rect) {
+    let left = ui.cursor().left();
+    let quote_bars = |ui: &egui::Ui, y: egui::Rangef| {
+        for q in 0..p.quote {
+            let x = left + q as f32 * 14.0 + 3.0;
+            ui.painter().vline(x, y, Stroke::new(2.0, theme::BORDER()));
+        }
+    };
     if p.runs.is_empty() {
-        ui.add_space(BASE * 0.6);
+        let (r, _) = ui.allocate_exact_size(vec2(1.0, base * 0.75), Sense::hover());
+        quote_bars(ui, egui::Rangef::new(r.top(), r.bottom() + bar_extend));
         return (None, Rect::NOTHING);
     }
     let quote_w = p.quote as f32 * 14.0;
     let indent = quote_w + p.indent as f32 * 18.0;
+    if let Some(res) = button_para(ui, p, base, indent) {
+        return res;
+    }
+    // Puce / numéro dans une colonne à part : les lignes suivantes s'alignent sur le texte.
+    let bullet_w = match &p.bullet {
+        Some(b) if b.chars().count() > 2 => base * 1.9,
+        Some(_) => base * 1.3,
+        None => 0.0,
+    };
     // 14 px de marge pour la barre de défilement.
-    let width = (ui.available_width() - indent - 14.0).max(60.0);
+    let width = (ui.available_width() - indent - bullet_w - 14.0).max(60.0);
     let text_color = if p.quote > 0 { theme::TEXT_MUTED() } else { theme::TEXT() };
 
     let mut job = LayoutJob::default();
-    let mut links: Vec<(usize, usize, String)> = Vec::new();
+    let mut links: Vec<(usize, usize, String, String)> = Vec::new();
     // Émojis : glyphe transparent dans le texte, image couleur dessinée par-dessus.
     let mut emojis_at: Vec<(usize, usize, String, f32)> = Vec::new();
     let mut chars = 0usize;
     for r in &p.runs {
-        let size = BASE * r.scale;
+        let size = base * r.scale;
         let font = if r.code { FontId::monospace(size * 0.92) } else { theme::editor_font(size, r.bold) };
-        let color = if r.download {
+        // Liens : couleur de lien du thème, quelle que soit la couleur imposée par l'expéditeur.
+        let color = if r.link.is_some() {
             theme::LINK()
-        } else if r.link.is_some() {
-            Color32::WHITE
         } else if let Some(c) = r.color.map(readable) {
             c
         } else {
@@ -1377,9 +1551,15 @@ pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
         if r.code {
             f.background = theme::SURFACE_HI();
         }
+        if let Some(h) = r.highlight {
+            f.background = Color32::from_rgba_unmultiplied(h[0], h[1], h[2], if theme::is_light() { 110 } else { 80 });
+        }
+        if r.sup {
+            f.valign = Align::TOP;
+        }
         let n = r.text.chars().count();
         if let Some(l) = &r.link {
-            links.push((chars, chars + n, l.clone()));
+            links.push((chars, chars + n, l.clone(), r.text.clone()));
         }
         let found = if r.code { Vec::new() } else { crate::emoji_img::find(&r.text) };
         if found.is_empty() {
@@ -1412,7 +1592,8 @@ pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
         HAlign::Right => Align::Max,
         _ => Align::Min,
     };
-    job.justify = p.align == HAlign::Justify;
+    // Texte justifié : rendu à gauche (egui étire mal les espaces, lignes trouées).
+    job.justify = false;
     let galley = ui.painter().layout_job(job);
 
     // Centrage / alignement à droite dans la largeur disponible.
@@ -1428,7 +1609,7 @@ pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
     let mut text_rect = Rect::NOTHING;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(indent + offset);
+        ui.add_space(indent + bullet_w + offset);
         let sense = if links.is_empty() { Sense::hover() } else { Sense::click() };
         let resp = ui.add(egui::Label::new(galley.clone()).selectable(true).sense(sense));
         text_rect = resp.rect;
@@ -1437,15 +1618,24 @@ pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
             Align::Center => resp.rect.center_top(),
             Align::Max => resp.rect.right_top(),
         };
+        // Puce / numéro, aligné sur la première ligne.
+        if let Some(b) = &p.bullet {
+            let size = base * p.runs.first().map_or(1.0, |r| r.scale);
+            let row_h = galley.rows.first().map_or(size, |r| r.size.y);
+            let font = FontId::proportional(size);
+            let bg = ui.painter().layout_no_wrap(b.clone(), font, text_color);
+            let pos = Pos2::new(resp.rect.left() - offset - bullet_w, resp.rect.top() + (row_h - bg.size().y) / 2.0);
+            ui.painter().galley(pos, bg, text_color);
+        }
         let link_at = |pos: Pos2| {
             let c = galley.cursor_from_pos(pos - galley_pos).index.0;
-            links.iter().find(|(a, b, _)| c >= *a && c < *b).map(|(_, _, u)| u.clone())
+            links.iter().find(|(a, b, _, _)| c >= *a && c < *b).map(|(_, _, u, t)| (u.clone(), t.clone()))
         };
         if let Some(pos) = resp.hover_pos()
-            && let Some(url) = link_at(pos)
+            && let Some((url, text)) = link_at(pos)
         {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            resp.clone().on_hover_text(&url);
+            resp.clone().on_hover_text(link_hover(&text, &url));
             if resp.clicked() {
                 clicked = Some(url);
             }
@@ -1460,10 +1650,7 @@ pub(crate) fn rich_para(ui: &mut egui::Ui, p: &Para) -> (Option<String>, Rect) {
             crate::emoji_img::paint(ui.painter(), Rect::from_center_size(c, vec2(s, s)), e, text_color);
         }
         // Barres de citation.
-        for q in 0..p.quote {
-            let x = resp.rect.left() - indent - offset + q as f32 * 14.0 + 3.0;
-            ui.painter().vline(x, resp.rect.y_range(), Stroke::new(2.0, theme::BORDER()));
-        }
+        quote_bars(ui, egui::Rangef::new(resp.rect.top(), resp.rect.bottom() + bar_extend));
     });
     (clicked, text_rect)
 }
@@ -1501,12 +1688,25 @@ fn image_size(natural: Vec2, spec: ImageSpec, avail: f32) -> Vec2 {
     vec2(w, h)
 }
 
-/// Couleur imposée par l'expéditeur, rendue lisible sur le fond sombre :
-/// le noir / gris très foncé (texte « normal » sur fond blanc) devient la couleur de texte,
-/// les couleurs sombres sont éclaircies en gardant leur teinte.
+/// Couleur imposée par l'expéditeur, rendue lisible sur le fond du thème.
+/// Thème sombre : le noir / gris très foncé (texte « normal » sur fond blanc) devient la
+/// couleur de texte, les couleurs sombres sont éclaircies en gardant leur teinte.
+/// Thème clair : l'inverse (blanc / gris très clair → texte, couleurs pâles assombries).
 fn readable(c: [u8; 3]) -> Color32 {
     let lum = (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0;
-    if lum < 0.18 && (c[0].max(c[1]).max(c[2]) as i32 - c[0].min(c[1]).min(c[2]) as i32) < 40 {
+    let grey = (c[0].max(c[1]).max(c[2]) as i32 - c[0].min(c[1]).min(c[2]) as i32) < 40;
+    if theme::is_light() {
+        if lum > 0.82 && grey {
+            return theme::TEXT(); // blanc / gris clair
+        }
+        if lum > 0.55 {
+            let k = 0.55 / lum;
+            let d = |x: u8| (x as f32 * k) as u8;
+            return Color32::from_rgb(d(c[0]), d(c[1]), d(c[2]));
+        }
+        return Color32::from_rgb(c[0], c[1], c[2]);
+    }
+    if lum < 0.18 && grey {
         return theme::TEXT(); // noir / anthracite
     }
     if lum < 0.35 {
@@ -1517,18 +1717,73 @@ fn readable(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
-/// Image à sa place dans le corps du mail. Renvoie `true` si elle a été cliquée (lien).
-fn body_image(ui: &mut egui::Ui, state: Option<&inline::ImgState>, alt: &str, spec: ImageSpec, link: Option<&str>) -> bool {
+/// Images d'une même ligne (une seule, ou une rangée côte à côte : logos, icônes…).
+/// `first` = index du premier bloc (clés des images). Renvoie le lien d'une image cliquée.
+fn image_row(ui: &mut egui::Ui, ctx: &egui::Context, imgs: &[BodyBlock], first: usize, owner: &str, inline_imgs: &mut inline::InlineImages) -> Option<String> {
     let avail = (ui.available_width() - 14.0).max(40.0);
-    let layout = match spec.align {
-        HAlign::Center => Layout::top_down(Align::Center),
-        HAlign::Right => Layout::top_down(Align::Max),
-        _ => Layout::top_down(Align::Min),
+    let gap = 6.0;
+    // Tailles d'abord, pour aligner la rangée entière.
+    let mut items = Vec::new();
+    for (k, b) in imgs.iter().enumerate() {
+        let BodyBlock::Image { src, alt, width, height, max_width, align, link, .. } = b else { continue };
+        let key = inline::key(owner, first + k, src);
+        let spec = ImageSpec { width: *width, height: *height, max_width: *max_width, align: *align };
+        // `get` crée la texture au besoin ; on relit ensuite l'état sans le copier.
+        let _ = inline_imgs.get(ctx, &key);
+        let size = image_display_size(inline_imgs.peek(&key), spec, avail);
+        items.push((key, alt.as_str(), spec, link.as_deref(), size));
+    }
+    let inline_imgs = &*inline_imgs;
+    let align = items.first().map_or(HAlign::Left, |i| i.2.align);
+    let total: f32 = items.iter().map(|i| i.4.x).sum::<f32>() + gap * items.len().saturating_sub(1) as f32;
+    let offset = match align {
+        HAlign::Center => (avail - total) / 2.0,
+        HAlign::Right => avail - total,
+        _ => 0.0,
+    }
+    .max(0.0);
+    let mut clicked = None;
+    let mut draw = |ui: &mut egui::Ui| {
+        for (key, alt, spec, link, size) in &items {
+            if draw_image(ui, inline_imgs.peek(key), alt, *spec, *link, *size)
+                && let Some(url) = link
+            {
+                clicked = Some(url.to_string());
+            }
+        }
     };
+    if total <= avail {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space((offset - if offset > 0.0 { gap } else { 0.0 }).max(0.0));
+            draw(ui);
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            draw(ui);
+        });
+    }
+    clicked
+}
+
+/// Taille d'une image à l'écran (ou de l'emplacement réservé pendant son chargement).
+fn image_display_size(state: Option<&inline::ImgState>, spec: ImageSpec, avail: f32) -> Vec2 {
+    let announced = spec.width.is_some() || spec.height.is_some();
+    match state {
+        Some(inline::ImgState::Ready { image, texture: Some(_) }) => image_size(vec2(image.size[0] as f32, image.size[1] as f32), spec, avail),
+        Some(inline::ImgState::Loading) | Some(inline::ImgState::Ready { .. }) if announced => image_size(vec2(320.0, 120.0), spec, avail),
+        // Taille inconnue : emplacement discret, pour limiter le saut à l'arrivée de l'image.
+        Some(inline::ImgState::Loading) | Some(inline::ImgState::Ready { .. }) => vec2(avail.min(160.0), 48.0),
+        _ => vec2(140.0, 16.0),
+    }
+}
+
+/// Image à sa place dans le corps du mail. Renvoie `true` si elle a été cliquée (lien).
+fn draw_image(ui: &mut egui::Ui, state: Option<&inline::ImgState>, alt: &str, _spec: ImageSpec, link: Option<&str>, size: Vec2) -> bool {
     let mut clicked = false;
-    ui.allocate_ui_with_layout(vec2(avail, 0.0), layout, |ui| match state {
-        Some(inline::ImgState::Ready { image, texture: Some(tex) }) => {
-            let size = image_size(vec2(image.size[0] as f32, image.size[1] as f32), spec, avail);
+    match state {
+        Some(inline::ImgState::Ready { image: _, texture: Some(tex) }) => {
             let mut r = ui.add(egui::Image::new((tex.id(), size)).sense(Sense::click()));
             if let Some(url) = link {
                 r = r.on_hover_text(url).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1544,7 +1799,6 @@ fn body_image(ui: &mut egui::Ui, state: Option<&inline::ImgState>, alt: &str, sp
         }
         Some(inline::ImgState::Loading) | Some(inline::ImgState::Ready { .. }) => {
             // Emplacement réservé à la taille annoncée, pour éviter les sauts de mise en page.
-            let size = if spec.width.is_some() || spec.height.is_some() { image_size(vec2(320.0, 120.0), spec, avail) } else { vec2(avail.min(320.0), 120.0) };
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             ui.painter().rect_filled(rect, CornerRadius::same(8), theme::SURFACE_HI());
             egui::Spinner::new().size(16.0).paint_at(ui, Rect::from_center_size(rect.center(), vec2(16.0, 16.0)));
@@ -1553,7 +1807,7 @@ fn body_image(ui: &mut egui::Ui, state: Option<&inline::ImgState>, alt: &str, sp
             let label = if alt.is_empty() { t!("[image non disponible]", "[image unavailable]").to_string() } else { tf!("[image : {alt}]", "[image: {alt}]") };
             ui.label(RichText::new(label).small().color(theme::TEXT_FAINT()));
         }
-    });
+    }
     clicked
 }
 

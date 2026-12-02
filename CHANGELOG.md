@@ -5,6 +5,28 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.6.1
+
+### Ajouté
+- Mail : l'historique cité d'une réponse (Gmail, Outlook, Apple Mail, Thunderbird, texte « > ») est replié derrière un bouton « ··· ». Un message transféré reste affiché.
+- Mail : les « boutons » des newsletters s'affichent en pastille cliquable.
+- Mail : alerte ⚠ au survol d'un lien dont le texte affiche un autre site que sa vraie destination.
+- Mail : Ctrl + molette sur le volet de lecture change la taille du texte (mémorisée). « Texte NN % » en haut permet de revenir à 100 %.
+- Mail : largeur de lecture limitée (760 px) et centrée quand le volet est large.
+- Mail : filets, exposants et surlignages conservés ; images d'une même ligne côte à côte (logos, icônes) ; puces de liste en retrait suspendu ; plus d'air avant les titres, listes plus serrées, barres de citation continues.
+- Drive : les Drives partagés de la colonne de gauche sont encadrés, colorables au clic droit (10 couleurs ou aucune) et réordonnables par glisser-déposer. L'ordre et les couleurs sont synchronisés avec le NAS.
+- Drive : les titres trop longs de la colonne de gauche passent sur plusieurs lignes au lieu d'être coupés.
+- Recherche (Ctrl+Espace) : catégories PDF, PNG et Dossiers.
+- Écran de connexion : centré dans la fenêtre, dans un bloc qui apparaît en fondu ; « Se connecter » sur fond plein, « Autre compte » et « Continuer sans compte » en boutons de même largeur, sous un filet.
+
+### Corrigé
+- Mail : le texte caché par l'expéditeur (aperçu des newsletters, blocs mobile) ne s'affiche plus.
+- Mail : le texte des newsletters ne se retrouve plus centré.
+- Mail : les liens prennent la couleur de lien du thème (avant : blanc, invisibles en thème clair). Les couleurs imposées par l'expéditeur restent lisibles en thème clair.
+- Mail : le texte justifié s'affiche aligné à gauche, sans espaces étirés.
+- Mail : les images hébergées refusées par certains serveurs s'affichent, ainsi que celles dont l'adresse n'a pas de protocole (//…). L'emplacement réservé pendant le chargement est plus petit.
+- Ouverture après la connexion sans à-coups : l'écran de connexion se fige puis passe en douceur à sa version floutée (« Ouverture… »), l'app se met en place dessous, puis le voile s'efface. Avant, l'app apparaissait nette, puis floue d'un coup, avant le fondu.
+
 ## 0.6.0
 
 ### Ajouté

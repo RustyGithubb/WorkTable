@@ -71,11 +71,31 @@ pub struct Run {
     pub download: bool,
     /// Couleur imposée (`<font color>`, `style="color:…"`).
     pub color: Option<[u8; 3]>,
+    /// Surlignage (`<mark>`, `background-color` d'un élément en ligne).
+    pub highlight: Option<[u8; 3]>,
+    /// Exposant (`<sup>`).
+    pub sup: bool,
+    /// Lien présenté comme un bouton par l'expéditeur (fond, marge intérieure, classe `button`).
+    pub button: bool,
 }
 
 impl Default for Run {
     fn default() -> Self {
-        Run { text: String::new(), bold: false, italic: false, underline: false, strike: false, code: false, scale: 1.0, link: None, download: false, color: None }
+        Run {
+            text: String::new(),
+            bold: false,
+            italic: false,
+            underline: false,
+            strike: false,
+            code: false,
+            scale: 1.0,
+            link: None,
+            download: false,
+            color: None,
+            highlight: None,
+            sup: false,
+            button: false,
+        }
     }
 }
 
@@ -90,6 +110,9 @@ impl Run {
             && self.link == o.link
             && self.download == o.download
             && self.color == o.color
+            && self.highlight == o.highlight
+            && self.sup == o.sup
+            && self.button == o.button
     }
 }
 
@@ -101,6 +124,8 @@ pub struct Para {
     pub quote: u8,
     /// Retrait (listes imbriquées).
     pub indent: u8,
+    /// Puce ou numéro d'un élément de liste, dessiné à part (retrait suspendu).
+    pub bullet: Option<String>,
 }
 
 impl Para {
@@ -139,7 +164,13 @@ pub enum BodyBlock {
         align: Align,
         /// Image cliquable (dans un lien `<a href>`).
         link: Option<String>,
+        /// Ligne d'affichage : des images consécutives de la même ligne s'affichent côte à côte.
+        row: u32,
     },
+    /// Filet de séparation (`<hr>`).
+    Rule,
+    /// Début de l'historique cité (réponse) : la suite est repliée derrière « ··· ».
+    Fold,
 }
 
 // --- HTML ----------------------------------------------------------------------
@@ -162,6 +193,10 @@ struct Builder {
     cur: Para,
     /// Listes ouvertes : (ordonnée ?, compteur).
     lists: Vec<(bool, u32)>,
+    /// Ligne courante (pour regrouper les images côte à côte).
+    line: u32,
+    /// Historique cité : (index du premier bloc, fin du conteneur s'il en est un).
+    fold: Option<(usize, Option<usize>)>,
 }
 
 impl Builder {
@@ -169,7 +204,7 @@ impl Builder {
         let mut p = std::mem::take(&mut self.cur);
         // Nettoyage des espaces en fin de paragraphe.
         while let Some(last) = p.runs.last_mut() {
-            let t = last.text.trim_end_matches([' ', '\t']).to_string();
+            let t = last.text.trim_end_matches([' ', '\t', CELL_GAP]).to_string();
             if t.is_empty() {
                 p.runs.pop();
             } else {
@@ -181,13 +216,17 @@ impl Builder {
         // Une seule ligne vide d'affilée au maximum.
         let prev_blank = matches!(self.out.last(), Some(BodyBlock::Para(q)) if q.is_blank()) || self.out.is_empty();
         if blank && (prev_blank || !p.runs.iter().any(|r| r.text.contains('\n'))) {
-            self.cur = Para { align: ctx.align, quote: ctx.quote, indent: self.lists.len() as u8, ..Default::default() };
+            // Puce d'un <li> dont le texte est dans un bloc enfant (<li><p>…) : elle passe au paragraphe suivant.
+            let indent = if p.bullet.is_some() { p.indent } else { self.lists.len() as u8 };
+            self.cur = Para { align: ctx.align, quote: ctx.quote, indent, bullet: p.bullet, ..Default::default() };
             return;
         }
         if blank {
             p.runs.clear();
+            p.bullet = None;
         }
         self.out.push(BodyBlock::Para(p));
+        self.line += 1;
         self.cur = Para { align: ctx.align, quote: ctx.quote, indent: self.lists.len() as u8, ..Default::default() };
     }
 
@@ -203,9 +242,11 @@ impl Builder {
         let text = if ctx.pre {
             raw.to_string()
         } else {
-            let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-            let lead = raw.starts_with(char::is_whitespace) && !collapsed.is_empty();
-            let trail = raw.ends_with(char::is_whitespace) && !raw.trim().is_empty();
+            // Les espaces insécables (&nbsp;) sont conservés tels quels.
+            let ws = |c: char| c.is_whitespace() && c != '\u{a0}';
+            let collapsed: String = raw.split(ws).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+            let lead = raw.starts_with(ws) && !collapsed.is_empty();
+            let trail = raw.ends_with(ws) && !raw.trim_matches(ws).is_empty();
             let at_line_start = self.cur.runs.last().is_none_or(|r| r.text.ends_with('\n') || r.text.ends_with(' '));
             let mut s = String::new();
             if (lead || (collapsed.is_empty() && !raw.is_empty())) && !at_line_start {
@@ -225,9 +266,12 @@ impl Builder {
     }
 }
 
+/// Écart entre deux cellules d'une même ligne de tableau.
+const CELL_GAP: char = '\u{2003}';
+
 pub fn from_html(html: &str) -> Vec<BodyBlock> {
     let doc = Html::parse_document(html);
-    let mut b = Builder { out: Vec::new(), cur: Para::default(), lists: Vec::new() };
+    let mut b = Builder { out: Vec::new(), cur: Para::default(), lists: Vec::new(), line: 0, fold: None };
     let ctx = Ctx::default();
     walk(&mut b, doc.root_element(), &ctx);
     b.flush(&ctx);
@@ -235,7 +279,84 @@ pub fn from_html(html: &str) -> Vec<BodyBlock> {
     while matches!(b.out.last(), Some(BodyBlock::Para(p)) if p.is_blank()) {
         b.out.pop();
     }
+    // Historique cité : replié seulement s'il termine le message (pas de réponse intercalée).
+    if let Some((at, end)) = b.fold {
+        let blank = |x: &BodyBlock| matches!(x, BodyBlock::Rule) || matches!(x, BodyBlock::Para(p) if p.is_blank());
+        if end.is_none_or(|e| b.out[e.min(b.out.len())..].iter().all(blank)) {
+            insert_fold(&mut b.out, at);
+        }
+    }
     apply_markdown(b.out)
+}
+
+/// Insère le repli de l'historique à `at`, en remontant sur le filet et la ligne
+/// « Le …, X a écrit : » qui le précèdent.
+fn insert_fold(out: &mut Vec<BodyBlock>, at: usize) {
+    let attribution = |b: &BodyBlock| match b {
+        BodyBlock::Para(p) => {
+            let t = p.text().trim().to_lowercase();
+            t.ends_with(':') && (t.contains("écrit") || t.contains("ecrit") || t.contains("wrote"))
+        }
+        _ => false,
+    };
+    let mut at = at.min(out.len());
+    while at > 0 {
+        match &out[at - 1] {
+            BodyBlock::Rule => at -= 1,
+            BodyBlock::Para(p) if p.is_blank() => at -= 1,
+            b if attribution(b) => at -= 1,
+            _ => break,
+        }
+    }
+    let rest_has_content = out[at..].iter().any(|b| !matches!(b, BodyBlock::Para(p) if p.is_blank()));
+    // Rien à replier, ou tout le message serait replié : on laisse tel quel.
+    if at == 0 || !rest_has_content {
+        return;
+    }
+    out.insert(at, BodyBlock::Fold);
+}
+
+/// Historique cité d'une réponse : `Some(true)` = conteneur (la suite du message peut
+/// encore contenir du texte), `Some(false)` = tout ce qui suit est l'historique (Outlook).
+fn history_kind(el: ElementRef, name: &str) -> Option<bool> {
+    let v = el.value();
+    let class = v.attr("class").unwrap_or("");
+    let container = class.split_whitespace().any(|c| matches!(c, "gmail_quote" | "gmail_quote_container" | "yahoo_quoted"))
+        || (name == "blockquote" && v.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("cite")));
+    let kind = if container {
+        true
+    } else if class.split_whitespace().any(|c| c == "moz-cite-prefix") || v.attr("id").is_some_and(|i| matches!(i, "divRplyFwdMsg" | "appendonsend")) {
+        false
+    } else {
+        return None;
+    };
+    // Un message transféré n'est pas un historique : il reste affiché.
+    let head: String = el.text().flat_map(|t| t.chars()).take(300).collect::<String>().to_lowercase();
+    if head.contains("forwarded message") || head.contains("message transféré") || head.contains("message transfere") {
+        return None;
+    }
+    Some(kind)
+}
+
+/// Élément masqué par l'expéditeur (texte d'aperçu des newsletters, blocs « mobile »…).
+fn is_hidden(el: ElementRef) -> bool {
+    let Some(style) = el.value().attr("style") else { return false };
+    let style = style.to_ascii_lowercase();
+    let overflow_hidden = style.contains("overflow:hidden") || style.contains("overflow: hidden");
+    let zero = |v: &str| v.trim_end_matches("px").trim().parse::<f32>().is_ok_and(|x| x == 0.0);
+    style.split(';').any(|decl| {
+        let Some((k, v)) = decl.split_once(':') else { return false };
+        let (k, v) = (k.trim(), v.trim().trim_end_matches("!important").trim());
+        match k {
+            "display" => v == "none",
+            "visibility" => v == "hidden",
+            "mso-hide" => v == "all",
+            // (`font-size:0` n'en fait pas partie : astuce de mise en page, les enfants redéfinissent leur taille.)
+            "opacity" => zero(v),
+            "max-height" | "height" => overflow_hidden && zero(v),
+            _ => false,
+        }
+    })
 }
 
 const BLOCKS: &[&str] = &[
@@ -274,18 +395,35 @@ fn walk(b: &mut Builder, el: ElementRef, parent: &Ctx) {
     if matches!(name.as_str(), "style" | "script" | "head" | "title" | "meta" | "link" | "noscript" | "template") {
         return;
     }
+    if is_hidden(el) {
+        return;
+    }
     let mut ctx = parent.clone();
     apply_tag(&name, el, &mut ctx);
     if let Some(style) = el.value().attr("style") {
-        apply_css(style, &mut ctx);
+        apply_css(&name, style, &mut ctx);
     }
-    if let Some(a) = el.value().attr("align") {
+    if name == "a" && ctx.style.link.is_some() && el.value().attr("class").is_some_and(|c| c.split_whitespace().any(|c| c.contains("button") || c.contains("btn") || c == "cta")) {
+        ctx.style.button = true;
+    }
+    // `align` d'un tableau ou d'une image place l'élément lui-même, pas le texte qu'il contient
+    // (les newsletters centrent leur tableau principal : tout le texte se retrouvait centré).
+    if let Some(a) = el.value().attr("align")
+        && !matches!(name.as_str(), "table" | "img")
+    {
         ctx.align = parse_align(a).unwrap_or(ctx.align);
     }
 
     let is_block = BLOCKS.contains(&name.as_str());
     if is_block {
         b.flush(parent);
+        b.line += 1;
+    }
+    // Début de l'historique cité d'une réponse.
+    let history = if b.fold.is_none() { history_kind(el, &name) } else { None };
+    if history.is_some() {
+        b.flush(parent);
+        b.fold = Some((b.out.len(), None));
     }
 
     match name.as_str() {
@@ -296,24 +434,28 @@ fn walk(b: &mut Builder, el: ElementRef, parent: &Ctx) {
         }
         "img" => {
             b.flush(&ctx);
-            if let Some(img) = image_block(el, &ctx) {
+            if let Some(img) = image_block(el, &ctx, b.line) {
                 b.out.push(img);
             }
             return;
         }
-        "hr" => return,
+        "hr" => {
+            b.out.push(BodyBlock::Rule);
+            b.line += 1;
+            return;
+        }
         "ul" | "ol" => b.lists.push((name == "ol", 0)),
         "li" => {
             let prefix = match b.lists.last_mut() {
                 Some((true, n)) => {
                     *n += 1;
-                    format!("{n}. ")
+                    format!("{n}.")
                 }
-                _ => "•  ".to_string(),
+                _ => "•".to_string(),
             };
             b.start(&ctx);
             b.cur.indent = b.lists.len().saturating_sub(1) as u8;
-            b.cur.push(Run { text: prefix, ..Run::default() });
+            b.cur.bullet = Some(prefix);
         }
         _ => {}
     }
@@ -329,8 +471,9 @@ fn walk(b: &mut Builder, el: ElementRef, parent: &Ctx) {
             _ => {}
         }
     }
-    if matches!(name.as_str(), "td" | "th") {
-        b.text(&ctx, " ");
+    // Cellules d'une même ligne de tableau : séparées par un large espace.
+    if matches!(name.as_str(), "td" | "th") && b.cur.runs.last().is_some_and(|r| !r.text.ends_with(char::is_whitespace)) {
+        b.cur.push(Run { text: CELL_GAP.to_string(), ..Run::default() });
     }
 
     if matches!(name.as_str(), "ul" | "ol") {
@@ -338,6 +481,17 @@ fn walk(b: &mut Builder, el: ElementRef, parent: &Ctx) {
     }
     if is_block {
         b.flush(&ctx);
+        b.line += 1;
+    }
+    // Élément de liste vide (ou image seule) : sa puce ne passe pas au texte qui suit.
+    if name == "li" {
+        b.cur.bullet = None;
+    }
+    if history == Some(true) {
+        b.flush(&ctx);
+        if let Some((at, _)) = b.fold {
+            b.fold = Some((at, Some(b.out.len())));
+        }
     }
 }
 
@@ -354,6 +508,12 @@ fn apply_tag(name: &str, el: ElementRef, ctx: &mut Ctx) {
             ctx.pre = true;
         }
         "small" => s.scale *= 0.85,
+        "sup" => {
+            s.sup = true;
+            s.scale *= 0.75;
+        }
+        "sub" => s.scale *= 0.75,
+        "mark" => s.highlight = Some([255, 235, 59]),
         "big" => s.scale *= 1.2,
         "h1" => heading(s, 1.6),
         "h2" => heading(s, 1.4),
@@ -387,7 +547,21 @@ fn heading(s: &mut Run, scale: f32) {
 }
 
 /// Styles CSS en ligne (seul le CSS en ligne est conservé par Gmail).
-fn apply_css(style: &str, ctx: &mut Ctx) {
+fn apply_css(name: &str, style: &str, ctx: &mut Ctx) {
+    let inline = matches!(name, "span" | "font" | "mark" | "b" | "strong" | "i" | "em" | "u" | "a" | "code");
+    let lower = style.to_ascii_lowercase();
+    // Lien « bouton » : fond coloré, ou bloc avec marge intérieure.
+    let block_display = lower.contains("inline-block") || lower.contains("display:block") || lower.contains("display: block");
+    // Fond réellement coloré (ni transparent, ni none, ni blanc).
+    let colored_bg = lower.split(';').any(|decl| {
+        decl.split_once(':').is_some_and(|(k, v)| {
+            matches!(k.trim(), "background" | "background-color")
+                && v.split_whitespace().next().and_then(parse_color).is_some_and(|c| (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0 < 0.92)
+        })
+    });
+    if name == "a" && ctx.style.link.is_some() && (colored_bg || (lower.contains("padding") && block_display)) {
+        ctx.style.button = true;
+    }
     for decl in style.split(';') {
         let Some((k, v)) = decl.split_once(':') else { continue };
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_lowercase());
@@ -414,6 +588,17 @@ fn apply_css(style: &str, ctx: &mut Ctx) {
             }
             "text-align" => ctx.align = parse_align(v).unwrap_or(ctx.align),
             "color" => s.color = parse_color(v).or(s.color),
+            "background-color" | "background" if inline => {
+                // Fond blanc / noir = fond de page, pas un surlignage.
+                if let Some(c) = v.split_whitespace().next().and_then(parse_color) {
+                    let lum = (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0;
+                    s.highlight = (0.12..0.88).contains(&lum).then_some(c).or(s.highlight);
+                }
+            }
+            "vertical-align" if v == "super" => {
+                s.sup = true;
+                s.scale *= 0.75;
+            }
             "font-family" if v.contains("monospace") || v.contains("courier") => s.code = true,
             _ => {}
         }
@@ -487,7 +672,7 @@ fn parse_align(v: &str) -> Option<Align> {
     }
 }
 
-fn image_block(el: ElementRef, ctx: &Ctx) -> Option<BodyBlock> {
+fn image_block(el: ElementRef, ctx: &Ctx, row: u32) -> Option<BodyBlock> {
     let v = el.value();
     let mut width = v.attr("width").and_then(parse_dim);
     let mut height = v.attr("height").and_then(parse_dim);
@@ -535,7 +720,7 @@ fn image_block(el: ElementRef, ctx: &Ctx) -> Option<BodyBlock> {
         return None;
     }
     let src = parse_src(v.attr("src")?)?;
-    Some(BodyBlock::Image { src, alt: v.attr("alt").unwrap_or_default().to_string(), width, height, max_width, align, link: ctx.style.link.clone() })
+    Some(BodyBlock::Image { src, alt: v.attr("alt").unwrap_or_default().to_string(), width, height, max_width, align, link: ctx.style.link.clone(), row })
 }
 
 fn parse_src(src: &str) -> Option<ImageSrc> {
@@ -545,6 +730,9 @@ fn parse_src(src: &str) -> Option<ImageSrc> {
         Some(ImageSrc::Cid(s[4..].trim_matches(['<', '>']).to_string()))
     } else if lower.starts_with("http://") || lower.starts_with("https://") {
         Some(ImageSrc::Url(s.to_string()))
+    } else if lower.starts_with("//") {
+        // Adresse sans protocole (`//cdn.site.fr/logo.png`).
+        Some(ImageSrc::Url(format!("https:{s}")))
     } else if lower.starts_with("data:image/") {
         use base64::Engine;
         let (_, data) = s.split_once("base64,")?;
@@ -619,6 +807,14 @@ pub fn from_plain(text: &str) -> Vec<BodyBlock> {
     flush(&mut cur, &mut out);
     while matches!(out.last(), Some(BodyBlock::Para(p)) if p.runs.is_empty()) {
         out.pop();
+    }
+    // Historique cité en fin de message (lignes « > ») : replié.
+    let mut at = out.len();
+    while at > 0 && matches!(&out[at - 1], BodyBlock::Para(p) if p.quote > 0 || p.is_blank()) {
+        at -= 1;
+    }
+    if out[at..].iter().any(|b| matches!(b, BodyBlock::Para(p) if p.quote > 0 && !p.is_blank())) {
+        insert_fold(&mut out, at);
     }
     apply_markdown(out)
 }
@@ -888,8 +1084,8 @@ mod tests {
         assert_eq!(p[3].align, Align::Center);
         assert!(run(p[4], "grand").scale >= 1.3);
         assert!(run(p[4], "gras css").bold);
-        assert_eq!(p[5].text(), "•  un");
-        assert_eq!(p[6].text(), "•  deux");
+        assert_eq!((p[5].bullet.as_deref(), p[5].text().as_str()), (Some("•"), "un"));
+        assert_eq!((p[6].bullet.as_deref(), p[6].text().as_str()), (Some("•"), "deux"));
         assert_eq!(p[7].quote, 1);
         assert_eq!(run(p[8], "lien").link.as_deref(), Some("https://ex.com"));
     }
@@ -989,6 +1185,44 @@ mod tests {
         assert!(run(p[1], "gras").bold);
         assert_eq!(p[3].quote, 1);
         assert!(p[4].text().starts_with("•  puce"));
+    }
+
+    #[test]
+    fn hidden_preheader_and_rule() {
+        let b = from_html(r#"<div style="display:none;max-height:0">Aperçu caché</div><p>Visible</p><hr><p>Après</p><span style="opacity:0">x</span>"#);
+        assert_eq!(paras(&b).iter().map(|p| p.text()).collect::<Vec<_>>(), ["Visible", "Après"]);
+        assert!(matches!(b[1], BodyBlock::Rule));
+    }
+
+    #[test]
+    fn reply_history_is_folded() {
+        let html = r#"<div dir="ltr">Merci !</div><br><div class="gmail_quote"><div class="gmail_attr">Le lun. 1 déc., A a écrit :</div><blockquote class="gmail_quote">Question ?</blockquote></div>"#;
+        let b = from_html(html);
+        assert!(matches!(&b[0], BodyBlock::Para(p) if p.text() == "Merci !"));
+        assert!(b.iter().any(|x| matches!(x, BodyBlock::Fold)));
+        // Réponse intercalée après la citation : rien n'est replié.
+        let b = from_html(r#"<p>Haut</p><blockquote type="cite">cité</blockquote><p>Réponse dessous</p>"#);
+        assert!(!b.iter().any(|x| matches!(x, BodyBlock::Fold)));
+        // Message transféré : affiché.
+        let b = from_html(r#"<p>Pour info</p><div class="gmail_quote">---------- Forwarded message ---------<br>Contenu</div>"#);
+        assert!(!b.iter().any(|x| matches!(x, BodyBlock::Fold)));
+        let b = from_plain("Ok pour moi.\n\nLe lun., A a écrit :\n> Question ?\n> Suite");
+        assert!(matches!(b[1], BodyBlock::Fold), "{b:?}");
+    }
+
+    #[test]
+    fn tables_images_and_inline_styles() {
+        let b = from_html(
+            r#"<table><tr><td>Article</td><td>12 €</td></tr></table><p><img src="https://a.fr/1.png"><img src="https://a.fr/2.png"></p><p>m<sup>2</sup> <mark>surligné</mark>&nbsp;&nbsp;x <a href="https://a.fr" style="background:#e31b23;padding:10px">Acheter</a></p>"#,
+        );
+        let p = paras(&b);
+        assert!(p[0].text().contains("Article\u{2003}12"), "{:?}", p[0].text());
+        let rows: Vec<u32> = b.iter().filter_map(|x| if let BodyBlock::Image { row, .. } = x { Some(*row) } else { None }).collect();
+        assert_eq!(rows[0], rows[1], "images côte à côte");
+        assert!(run(p[1], "2").sup);
+        assert!(run(p[1], "surligné").highlight.is_some());
+        assert!(p[1].text().contains("\u{a0}\u{a0}x"));
+        assert!(run(p[1], "Acheter").button);
     }
 
     #[test]
