@@ -74,7 +74,7 @@ fn zoom_at(v: &mut View, center: Pos2, anchor: Pos2, factor: f32) {
 #[allow(clippy::too_many_arguments)]
 pub fn show(ui: &mut egui::Ui, rect: Rect, home: Rect, center: Pos2, g: &mut Graph, cv: &mut Canvas, sim: Option<&SimView>, full: f32, grid: f32) -> Changes {
     let ctx = ui.ctx().clone();
-    let id = egui::Id::unique(("wt_bp_canvas", &g.id));
+    let id = crate::scope::id(("wt_bp_canvas", &g.id));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let before = g.view;
     // Le pointeur est-il sur le graph lui-même (fond ou nodes), pas sur un panneau par-dessus ?
@@ -214,7 +214,7 @@ fn paint(ui: &egui::Ui, rect: Rect, home: Rect, center: Pos2, g: &Graph, full: f
 fn overlay(ui: &egui::Ui, rect: Rect, home: Rect, center: Pos2, g: &Graph, cv: &Canvas, simulating: bool, full: f32) {
     let v = &g.view;
     let round = CornerRadius::same((10.0 * (1.0 - full)).round() as u8);
-    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique(("wt_bp_overlay", &g.id)))).with_clip_rect(rect);
+    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, crate::scope::id(("wt_bp_overlay", &g.id)))).with_clip_rect(rect);
     if let (Some(start), Some(now)) = (cv.marquee, ui.ctx().pointer_interact_pos()) {
         let r = Rect::from_two_pos(to_screen(center, v, start), now);
         p.rect(r, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(0x6A, 0xA8, 0xFF, 0x18), Stroke::new(1.0, Color32::from_rgb(0x6A, 0xA8, 0xFF)), egui::StrokeKind::Inside);

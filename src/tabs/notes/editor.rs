@@ -88,7 +88,7 @@ pub const COMMANDS: [(&str, &str, &str, &str, Cmd); 19] = [
 const FIRST_LINK: usize = 13;
 
 pub fn block_id(note: &str, b: u64) -> egui::Id {
-    egui::Id::unique(("wt_note_block", note, b))
+    crate::scope::id(("wt_note_block", note, b))
 }
 
 fn chars(s: &str) -> usize {
@@ -606,7 +606,7 @@ fn read_block(ui: &mut egui::Ui, b: &mut Block, number: usize, ops: &mut Vec<Op>
                 if resp.clicked() {
                     *clicked_link = Some(url.clone());
                 }
-                egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), egui::Id::unique("wt_note_link_tip"), egui::PopupAnchor::Pointer).show(|ui| {
+                egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), crate::scope::id("wt_note_link_tip"), egui::PopupAnchor::Pointer).show(|ui| {
                     ui.label(egui::RichText::new(url).small());
                 });
             }
@@ -692,7 +692,7 @@ fn slash_menu(ui: &mut egui::Ui, note: &Note, ed: &mut Ed) -> Option<Cmd> {
     let up = below < 220.0 && above > below;
     let max_h = (if up { above } else { below } - 20.0).clamp(120.0, 300.0);
     let (pivot, at) = if up { (egui::Align2::LEFT_BOTTOM, s.pos - vec2(0.0, 26.0)) } else { (egui::Align2::LEFT_TOP, s.pos + vec2(0.0, 4.0)) };
-    let area = egui::Area::new(egui::Id::unique("wt_note_slash")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_note_slash")).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
         egui::Frame::new()
             .fill(theme::SURFACE_HI())
             .stroke(Stroke::new(1.0, theme::BORDER()))
@@ -1093,7 +1093,7 @@ fn emoji_suggestions(ui: &mut egui::Ui, ed: &Ed) -> Option<String> {
         return None;
     }
     let mut out = None;
-    egui::Area::new(egui::Id::unique("wt_note_emoji_sugg")).order(egui::Order::Foreground).fixed_pos(*pos + vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("wt_note_emoji_sugg")).order(egui::Order::Foreground).fixed_pos(*pos + vec2(0.0, 4.0)).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -1115,7 +1115,7 @@ fn emoji_picker(ui: &mut egui::Ui, ed: &mut Ed) -> Option<String> {
     let recent = emoji::recent();
     let (mut q, mut g) = (std::mem::take(&mut ed.emoji_query), ed.emoji_group);
     let mut picked = None;
-    let area = egui::Area::new(egui::Id::unique("wt_note_emoji_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_note_emoji_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             picked = emoji::picker(ui, &mut q, &mut g, &recent);
         });

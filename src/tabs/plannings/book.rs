@@ -74,7 +74,7 @@ impl BookPanel {
         let screen = ctx.content_rect();
         let w = 520.0_f32.min(screen.width() - 40.0);
         let top = screen.top() + screen.height() * 0.16 - (1.0 - k) * 12.0;
-        let box_id = egui::Id::unique("hp_book_box");
+        let box_id = crate::scope::id("hp_book_box");
         egui::Area::new(box_id).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
             ui.multiply_opacity(k);
             overlay_frame().show(ui, |ui| {

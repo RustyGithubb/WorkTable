@@ -888,7 +888,7 @@ fn toast(ui: &mut egui::Ui, cal: &mut CalendarState) {
     }
     ui.ctx().request_repaint_after(Duration::from_millis(250));
     let (text, error) = (text.clone(), *error);
-    egui::Area::new(egui::Id::unique("cal_toast")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("cal_toast")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
         ui.set_max_width(420.0);
         egui::Frame::new()
             .fill(if error { theme::TEXT() } else { theme::SURFACE_HI() })
@@ -904,6 +904,50 @@ fn toast(ui: &mut egui::Ui, cal: &mut CalendarState) {
 /// Rendu lisible d'une couleur d'agenda sur le fond sombre.
 pub fn color32(c: [u8; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// Navigation d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) :
+/// échangée avec celle de l'état le temps de dessiner la fenêtre : période, événement ouvert,
+/// éditeur, glisser en cours, messages. Agendas et événements reçus restent communs.
+pub struct CalView {
+    editor: Option<Editor>,
+    panel_last: Option<CalEvent>,
+    notice: Option<(String, bool, Instant)>,
+    view: View,
+    anchor: NaiveDate,
+    mini_month: NaiveDate,
+    selected: Option<(String, String)>,
+    drag: Option<Drag>,
+    scroll_to_now: bool,
+}
+
+impl CalendarState {
+    /// Vue d'une nouvelle fenêtre : même période que la fenêtre principale.
+    pub fn new_view(&self) -> CalView {
+        CalView {
+            editor: None,
+            panel_last: None,
+            notice: None,
+            view: self.view,
+            anchor: self.anchor,
+            mini_month: self.mini_month,
+            selected: self.selected.clone(),
+            drag: None,
+            scroll_to_now: false,
+        }
+    }
+
+    pub fn swap_view(&mut self, v: &mut CalView) {
+        std::mem::swap(&mut self.editor, &mut v.editor);
+        std::mem::swap(&mut self.panel_last, &mut v.panel_last);
+        std::mem::swap(&mut self.notice, &mut v.notice);
+        std::mem::swap(&mut self.view, &mut v.view);
+        std::mem::swap(&mut self.anchor, &mut v.anchor);
+        std::mem::swap(&mut self.mini_month, &mut v.mini_month);
+        std::mem::swap(&mut self.selected, &mut v.selected);
+        std::mem::swap(&mut self.drag, &mut v.drag);
+        std::mem::swap(&mut self.scroll_to_now, &mut v.scroll_to_now);
+    }
 }
 
 #[cfg(test)]

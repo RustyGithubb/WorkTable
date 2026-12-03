@@ -76,8 +76,8 @@ pub fn show(ctx: &egui::Context, chat: &mut ChatState, book: &Contacts) -> Optio
     }
     p.selected = p.selected.min(rows.len().saturating_sub(1));
 
-    let name_id = egui::Id::unique(NAME_ID);
-    let query_id = egui::Id::unique(QUERY_ID);
+    let name_id = crate::scope::id(NAME_ID);
+    let query_id = crate::scope::id(QUERY_ID);
     let in_query = ctx.memory(|m| m.has_focus(query_id));
     let mut add: Option<usize> = None;
     let mut pop = false;
@@ -119,7 +119,7 @@ pub fn show(ctx: &egui::Context, chat: &mut ChatState, book: &Contacts) -> Optio
     let top = screen.top() + screen.height() * 0.16 - (1.0 - k) * 12.0;
     let mut remove: Option<usize> = None;
     let mut create_click = false;
-    egui::Area::new(egui::Id::unique("wt_new_group_box")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_new_group_box")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
         ui.multiply_opacity(k);
         overlay_frame().show(ui, |ui| {
             ui.set_width(w - 28.0);
@@ -288,7 +288,7 @@ pub fn show(ctx: &egui::Context, chat: &mut ChatState, book: &Contacts) -> Optio
         });
     });
     // Comme la recherche globale : la boîte reste au-dessus de son fond.
-    ctx.move_to_top(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("wt_new_group_box")));
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Tooltip, crate::scope::id("wt_new_group_box")));
 
     if let Some(i) = add
         && let Some(r) = rows.get(i)

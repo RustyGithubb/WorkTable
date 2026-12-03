@@ -1088,6 +1088,76 @@ fn detail(ui: &mut egui::Ui, st: &mut PlanningsState, d: &Snapshot, seances: &[(
     }
 }
 
+/// Navigation d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) :
+/// emplois du temps choisis, période, détail, réservation. La copie HyperPlanning reste commune.
+pub struct PlanningsView {
+    book: book::BookPanel,
+    drag: Option<(NaiveDate, u32, u32)>,
+    kind: Kind,
+    side_tab: SideTab,
+    side_tab_set: bool,
+    kind_open: bool,
+    filter: String,
+    selected: Vec<(Kind, u32)>,
+    view: View,
+    anchor: NaiveDate,
+    side_hidden: bool,
+    detail: Option<(u32, NaiveDateTime)>,
+    detail_last: Option<(u32, NaiveDateTime)>,
+    scroll_to_morning: bool,
+    scroll_to: Option<NaiveDateTime>,
+    reveal: Option<(Kind, u32)>,
+    goto_next: bool,
+    cache: RangeCache,
+}
+
+impl PlanningsState {
+    /// Vue d'une nouvelle fenêtre : mêmes emplois du temps et même période que la principale.
+    pub fn new_view(&self) -> PlanningsView {
+        PlanningsView {
+            book: Default::default(),
+            drag: None,
+            kind: self.kind,
+            side_tab: self.side_tab,
+            side_tab_set: self.side_tab_set,
+            kind_open: false,
+            filter: String::new(),
+            selected: self.selected.clone(),
+            view: self.view,
+            anchor: self.anchor,
+            side_hidden: self.side_hidden,
+            detail: None,
+            detail_last: None,
+            scroll_to_morning: true,
+            scroll_to: None,
+            reveal: None,
+            goto_next: false,
+            cache: RangeCache::default(),
+        }
+    }
+
+    pub fn swap_view(&mut self, v: &mut PlanningsView) {
+        std::mem::swap(&mut self.book, &mut v.book);
+        std::mem::swap(&mut self.drag, &mut v.drag);
+        std::mem::swap(&mut self.kind, &mut v.kind);
+        std::mem::swap(&mut self.side_tab, &mut v.side_tab);
+        std::mem::swap(&mut self.side_tab_set, &mut v.side_tab_set);
+        std::mem::swap(&mut self.kind_open, &mut v.kind_open);
+        std::mem::swap(&mut self.filter, &mut v.filter);
+        std::mem::swap(&mut self.selected, &mut v.selected);
+        std::mem::swap(&mut self.view, &mut v.view);
+        std::mem::swap(&mut self.anchor, &mut v.anchor);
+        std::mem::swap(&mut self.side_hidden, &mut v.side_hidden);
+        std::mem::swap(&mut self.detail, &mut v.detail);
+        std::mem::swap(&mut self.detail_last, &mut v.detail_last);
+        std::mem::swap(&mut self.scroll_to_morning, &mut v.scroll_to_morning);
+        std::mem::swap(&mut self.scroll_to, &mut v.scroll_to);
+        std::mem::swap(&mut self.reveal, &mut v.reveal);
+        std::mem::swap(&mut self.goto_next, &mut v.goto_next);
+        std::mem::swap(&mut self.cache, &mut v.cache);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -217,7 +217,7 @@ pub fn set_holidays(t: &mut TimelinePrefs, a: NaiveDate, b: NaiveDate, on: bool,
 }
 
 fn requests_id() -> egui::Id {
-    egui::Id::unique("wt_holiday_requests")
+    crate::scope::id("wt_holiday_requests")
 }
 
 /// Menu contextuel d'un jour du calendrier : marquer / retirer le jour ou sa semaine. Les vues
@@ -377,7 +377,7 @@ pub fn show_with(ui: &mut egui::Ui, cal: &CalendarState, prefs: &Prefs, highligh
     }
 
     // Survol : carré sous la souris, ou carte encore survolée.
-    let hover_id = egui::Id::unique("wt_timeline_hover");
+    let hover_id = crate::scope::id("wt_timeline_hover");
     let prev: Option<Hover> = ui.data(|d| d.get_temp(hover_id)).flatten();
     let pointer = ui.ctx().pointer_hover_pos();
     let under = pointer.filter(|_| resp.hovered() || resp.contains_pointer()).and_then(|q| {
@@ -452,7 +452,7 @@ fn card(
     let x = if h.cell.right() + w + 4.0 < screen.right() { h.cell.right() + 2.0 } else { h.cell.left() - w - 2.0 };
     let pos = Pos2::new(x, h.cell.top() - 6.0);
     let mut clicked = None;
-    let resp = egui::Area::new(egui::Id::unique("wt_timeline_card")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
+    let resp = egui::Area::new(crate::scope::id("wt_timeline_card")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
         egui::Frame::new()
             .fill(theme::SURFACE())
             .stroke(Stroke::new(1.0, theme::BORDER()))
@@ -588,7 +588,7 @@ fn holidays_settings(ui: &mut egui::Ui, t: &mut TimelinePrefs) {
         store(t, v);
     }
     // Ajout : du / au / nom.
-    let id = egui::Id::unique("wt_holiday_form");
+    let id = crate::scope::id("wt_holiday_form");
     let mut form: (String, String, String) = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let today = Local::now().date_naive();
     ui.horizontal_wrapped(|ui| {
@@ -612,7 +612,7 @@ fn holidays_settings(ui: &mut egui::Ui, t: &mut TimelinePrefs) {
 
 /// Champ de date « JJ/MM/AAAA » : enregistré (« AAAA-MM-JJ ») dès qu'il est valide ; vide = défaut.
 fn date_field(ui: &mut egui::Ui, salt: &str, value: &mut String, shown: NaiveDate) {
-    let id = egui::Id::unique(("wt_timeline_date", salt));
+    let id = crate::scope::id(("wt_timeline_date", salt));
     let mut text: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| parse_date(value).map(|d| d.format("%d/%m/%Y").to_string()).unwrap_or_default());
     let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text(shown.format("%d/%m/%Y").to_string()).desired_width(120.0));
     let bad = !text.trim().is_empty() && parse_date(&text).is_none();

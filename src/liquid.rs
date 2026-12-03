@@ -18,7 +18,7 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Shape, layers::Shape
 use crate::prefs::{Animation, Curve};
 
 fn settings_id() -> egui::Id {
-    egui::Id::unique("wt_anim_settings")
+    crate::scope::id("wt_anim_settings")
 }
 
 /// À appeler une fois par frame avec les réglages courants.
@@ -50,7 +50,7 @@ pub struct Liquid {
 
 impl Liquid {
     pub fn begin(ui: &egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug) -> Self {
-        let id = egui::Id::unique(("wt_liquid", salt));
+        let id = crate::scope::id(("wt_liquid", salt));
         let origin = ui.min_rect().min;
         let slot = ui.painter().add(Shape::Noop);
         let state: State = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
@@ -62,7 +62,7 @@ impl Liquid {
 
     /// Déclare l'élément sélectionné (`key` identifie l'élément ; un changement de clé déclenche l'animation).
     pub fn target(&mut self, rect: Rect, key: impl std::hash::Hash + std::fmt::Debug) {
-        self.target = Some((rect, egui::Id::unique(key).value()));
+        self.target = Some((rect, crate::scope::id(key).value()));
     }
 
     /// Part de `rect` recouverte par la forme (0 à 1) : sert à inverser la couleur du contenu.
@@ -185,7 +185,7 @@ fn easing(curve: Curve) -> fn(f32) -> f32 {
 /// Valeur animée de 0 à 1 selon `on`, avec la vitesse et la courbe des réglages.
 pub fn animate(ctx: &egui::Context, salt: impl std::hash::Hash + std::fmt::Debug, on: bool) -> f32 {
     let a = settings(ctx);
-    ctx.animate_bool_with_time_and_easing(egui::Id::unique(("wt_anim", salt)), on, a.duration_ms / 1000.0, easing(a.curve))
+    ctx.animate_bool_with_time_and_easing(crate::scope::id(("wt_anim", salt)), on, a.duration_ms / 1000.0, easing(a.curve))
 }
 
 /// Section repliable avec animation de hauteur.
@@ -194,7 +194,7 @@ pub fn collapse(ui: &mut egui::Ui, salt: &str, open: bool, body: impl FnOnce(&mu
     if k <= 0.0 {
         return;
     }
-    let h_id = egui::Id::unique(("wt_collapse_h", salt));
+    let h_id = crate::scope::id(("wt_collapse_h", salt));
     let full: f32 = ui.ctx().data(|d| d.get_temp(h_id)).unwrap_or(0.0);
     let avail = ui.available_rect_before_wrap();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(avail).layout(*ui.layout()));

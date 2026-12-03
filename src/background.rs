@@ -248,7 +248,8 @@ pub fn screen(ctx: &egui::Context) -> (Option<egui::Vec2>, Option<egui::Rect>) {
     *last
 }
 
-fn hidden() -> bool {
+/// Fenêtre principale cachée (arrière-plan) ?
+pub(crate) fn hidden() -> bool {
     #[cfg(windows)]
     {
         win::is_hidden()

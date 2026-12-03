@@ -309,7 +309,7 @@ pub fn view(ui: &mut egui::Ui, cal: &CalendarState, e: &CalEvent, book: &Contact
                 }
             }
             ui.separator();
-            let id = egui::Id::unique("wt_new_highlight_base");
+            let id = crate::scope::id("wt_new_highlight_base");
             let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
             ui.horizontal(|ui| {
                 let edit = ui.add(egui::TextEdit::singleline(&mut name).hint_text(t!("Nouvelle base…", "New base…")).desired_width(150.0));

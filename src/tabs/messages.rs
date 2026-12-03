@@ -119,6 +119,9 @@ pub struct ChatState {
     pub me: Option<String>,
     me_requested: bool,
     pub open: Option<String>,
+    /// Conversations ouvertes dans les fenêtres détachées de l'onglet (mises à jour par l'app à
+    /// chaque image) : relues et marquées lues comme celle de la fenêtre principale.
+    pub extra_open: Vec<String>,
     /// Fil ouvert dans le panneau de droite.
     pub thread: Option<String>,
     /// Brouillons par espace ou par fil.
@@ -156,6 +159,9 @@ pub struct ChatState {
     pub viewer: Option<chat::ChatAttachment>,
     /// Conversation privée à ouvrir dès que possible (demandée depuis l'onglet Mail).
     pending_dm: Option<String>,
+    /// Cette vue a demandé une conversation privée ou un groupe : la réponse (`ChatEvent::Dm`) s'y
+    /// ouvre, pas dans les autres fenêtres de l'onglet.
+    dm_requested: bool,
     last_spaces: Option<Instant>,
     spaces_inflight: bool,
     read_requested: HashSet<String>,
@@ -445,9 +451,17 @@ impl ChatState {
                 self.spaces_inflight = false;
                 self.loading = false;
                 let before: HashMap<&str, i64> = self.spaces.iter().map(|s| (s.name.as_str(), s.last_active)).collect();
-                let changed_open = self.open.as_ref().is_some_and(|o| list.iter().any(|s| s.name == *o && before.get(o.as_str()).is_some_and(|t| s.last_active > *t)));
+                // Conversations ouvertes (fenêtre principale et fenêtres détachées) avec du nouveau :
+                // relues tout de suite.
+                let changed: Vec<String> = self
+                    .open
+                    .iter()
+                    .chain(self.extra_open.iter())
+                    .filter(|o| list.iter().any(|s| s.name == **o && before.get(o.as_str()).is_some_and(|t| s.last_active > *t)))
+                    .cloned()
+                    .collect();
                 self.spaces = list;
-                if changed_open && let Some(o) = self.open.clone() {
+                for o in changed {
                     self.fetch_new(acc, &o);
                 }
                 // Conversations non lues ici (hors sourdine) : leur état de lecture est redemandé à
@@ -488,6 +502,10 @@ impl ChatState {
                     self.refresh_window(acc, &space);
                 }
                 self.request_people(acc, senders);
+                if self.extra_open.contains(&space) && self.open.as_deref() != Some(space.as_str()) && added && !older {
+                    // Ouverte dans une fenêtre détachée : lue aussi.
+                    self.mark_read(acc, &space);
+                }
                 if self.open.as_deref() == Some(space.as_str()) && added && !older {
                     self.scroll_bottom = true;
                     self.mark_read(acc, &space);
@@ -633,7 +651,10 @@ impl ChatState {
                     self.spaces.insert(0, sp);
                 }
                 self.request_members(acc);
-                self.select(acc, &name);
+                // Ouverte seulement dans la fenêtre qui l'a demandée (voir `dm_requested`).
+                if std::mem::take(&mut self.dm_requested) {
+                    self.select(acc, &name);
+                }
             }
             ChatEvent::Sections(r) => match r {
                 Ok(list) => {
@@ -789,6 +810,7 @@ impl ChatState {
         self.new_group = None;
         self.info(t!("Création du groupe…", "Creating the group…"));
         let name = if g.space { g.name } else { String::new() };
+        self.dm_requested = true;
         run(acc, move |s| chat::create_space(s, &name, &emails).map(ChatEvent::Dm));
     }
 
@@ -1066,6 +1088,7 @@ impl ChatState {
             return;
         }
         self.info(t!("Ouverture de la conversation…", "Opening the conversation…"));
+        self.dm_requested = true;
         run(acc, move |s| chat::open_dm(s, &email).map(ChatEvent::Dm));
     }
 
@@ -1459,7 +1482,7 @@ impl ChatState {
     }
 
     pub fn unread(&self, sp: &Space) -> bool {
-        if self.open.as_deref() == Some(sp.name.as_str()) {
+        if self.open.as_deref() == Some(sp.name.as_str()) || self.extra_open.contains(&sp.name) {
             return false;
         }
         // Dernière activité = mon propre message : rien de nouveau pour moi.
@@ -1788,6 +1811,102 @@ fn merge(list: &mut Vec<ChatMessage>, batch: Vec<ChatMessage>, replace_from: Opt
     }
     list.sort_by_key(|m| m.created);
     added
+}
+
+/// Vue d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) : tout ce qui
+/// n'est pas une donnée reçue ou enregistrée. Conversation et fil ouverts, recherches (espaces,
+/// personnes, annuaire, émojis), pièces jointes en préparation, message en cours de modification
+/// ou d'envoi, panneaux de création et de gestion de groupe, sélecteurs, visionneuse, messages
+/// affichés. Restent communs : conversations, messages, brouillons, personnes, épinglés.
+pub struct ChatView {
+    open: Option<String>,
+    thread: Option<String>,
+    files: Vec<PendingFile>,
+    editing: Option<(String, String)>,
+    query: String,
+    scroll_bottom: bool,
+    viewer: Option<chat::ChatAttachment>,
+    react_picker: Option<(ChatMessage, eframe::egui::Pos2)>,
+    composer_picker: Option<(String, eframe::egui::Pos2)>,
+    people_query: String,
+    new_group: Option<NewGroup>,
+    emoji_query: String,
+    emoji_group: usize,
+    sending: bool,
+    new_dm: Option<String>,
+    directory: (String, Vec<Person>),
+    dir_typed: Option<(String, Instant)>,
+    dir_inflight: Option<String>,
+    group_panel: new_group::Panel,
+    manage: Option<manage::Panel>,
+    suggest: crate::tabs::mail::recipients::Suggest,
+    notice: Option<(String, bool, Instant)>,
+    gif_picker: Option<gif_picker::Picker>,
+    dm_requested: bool,
+}
+
+impl ChatState {
+    /// Vue d'une nouvelle fenêtre : même conversation que la fenêtre principale.
+    pub fn new_view(&self) -> ChatView {
+        ChatView {
+            open: self.open.clone(),
+            thread: None,
+            files: Vec::new(),
+            editing: None,
+            query: String::new(),
+            scroll_bottom: true,
+            viewer: None,
+            react_picker: None,
+            composer_picker: None,
+            people_query: String::new(),
+            new_group: None,
+            emoji_query: String::new(),
+            emoji_group: 0,
+            sending: false,
+            new_dm: None,
+            directory: Default::default(),
+            dir_typed: None,
+            dir_inflight: None,
+            group_panel: Default::default(),
+            manage: None,
+            suggest: Default::default(),
+            notice: None,
+            gif_picker: None,
+            dm_requested: false,
+        }
+    }
+
+    /// Conversation ouverte dans cette vue (relue et marquée lue, voir `extra_open`).
+    pub fn view_open(v: &ChatView) -> Option<&str> {
+        v.open.as_deref()
+    }
+
+    pub fn swap_view(&mut self, v: &mut ChatView) {
+        std::mem::swap(&mut self.open, &mut v.open);
+        std::mem::swap(&mut self.thread, &mut v.thread);
+        std::mem::swap(&mut self.files, &mut v.files);
+        std::mem::swap(&mut self.editing, &mut v.editing);
+        std::mem::swap(&mut self.query, &mut v.query);
+        std::mem::swap(&mut self.scroll_bottom, &mut v.scroll_bottom);
+        std::mem::swap(&mut self.viewer, &mut v.viewer);
+        std::mem::swap(&mut self.react_picker, &mut v.react_picker);
+        std::mem::swap(&mut self.composer_picker, &mut v.composer_picker);
+        std::mem::swap(&mut self.people_query, &mut v.people_query);
+        std::mem::swap(&mut self.new_group, &mut v.new_group);
+        std::mem::swap(&mut self.emoji_query, &mut v.emoji_query);
+        std::mem::swap(&mut self.emoji_group, &mut v.emoji_group);
+        std::mem::swap(&mut self.sending, &mut v.sending);
+        std::mem::swap(&mut self.new_dm, &mut v.new_dm);
+        std::mem::swap(&mut self.directory, &mut v.directory);
+        std::mem::swap(&mut self.dir_typed, &mut v.dir_typed);
+        std::mem::swap(&mut self.dir_inflight, &mut v.dir_inflight);
+        std::mem::swap(&mut self.group_panel, &mut v.group_panel);
+        std::mem::swap(&mut self.manage, &mut v.manage);
+        std::mem::swap(&mut self.suggest, &mut v.suggest);
+        std::mem::swap(&mut self.notice, &mut v.notice);
+        std::mem::swap(&mut self.gif_picker, &mut v.gif_picker);
+        std::mem::swap(&mut self.dm_requested, &mut v.dm_requested);
+    }
 }
 
 #[cfg(test)]

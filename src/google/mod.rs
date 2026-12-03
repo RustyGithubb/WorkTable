@@ -219,6 +219,7 @@ impl Session {
 
 // --- Événements ------------------------------------------------------------
 
+#[derive(Clone)]
 pub enum Event {
     /// Connexion établie (géré par `Account`, puis relayé en `Ready`).
     Connected(Session),

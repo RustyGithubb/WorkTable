@@ -101,7 +101,7 @@ pub fn show(
         d.signature = Some(signatures[0].html.clone());
         ed.sig_applied = true;
     }
-    let card_id = egui::Id::unique("wt_compose_card");
+    let card_id = crate::scope::id("wt_compose_card");
     if !ed.opened {
         ed.opened = true;
         ed.bg.start(&ctx);
@@ -209,7 +209,7 @@ pub fn show(
     });
     // La carte reste juste au-dessus de son fond ; ses menus (suggestions, émojis, corrections,
     // listes) s'ouvrent au-dessus d'elle.
-    ctx.set_sublayer(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("wt_compose_backdrop")), egui::LayerId::new(egui::Order::Foreground, card_id));
+    ctx.set_sublayer(egui::LayerId::new(egui::Order::Foreground, crate::scope::id("wt_compose_backdrop")), egui::LayerId::new(egui::Order::Foreground, card_id));
     // Échap : fermer (après les champs, qui le prennent pour leurs suggestions).
     if out.is_none() && !sending && !popups_open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         out = Some(Out::Cancel);
@@ -522,7 +522,7 @@ fn nearest_para(d: &Draft, i: usize) -> usize {
 }
 
 fn para_id(id: u64) -> egui::Id {
-    egui::Id::unique(("wt_compose_para", id))
+    crate::scope::id(("wt_compose_para", id))
 }
 
 fn body(ui: &mut egui::Ui, d: &mut Draft, ed: &mut Editor, after: &mut dyn FnMut(&mut egui::Ui, &Draft)) {
@@ -747,7 +747,7 @@ fn link_window(ui: &mut egui::Ui, d: &mut Draft, ed: &mut Editor) {
         Close,
     }
     let mut action = None;
-    let area = egui::Area::new(egui::Id::unique("wt_compose_link")).order(egui::Order::Foreground).fixed_pos(le.pos).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_compose_link")).order(egui::Order::Foreground).fixed_pos(le.pos).constrain(true).show(ui.ctx(), |ui| {
         crate::search::overlay_frame().show(ui, |ui| {
             ui.set_width(340.0);
             ui.label(
@@ -816,7 +816,7 @@ fn emoji_picker(ui: &mut egui::Ui, d: &mut Draft, ed: &mut Editor) {
     let recent = emoji::recent();
     let (mut q, mut g) = (std::mem::take(&mut ed.emoji_query), ed.emoji_group);
     let mut picked = None;
-    let area = egui::Area::new(egui::Id::unique("wt_compose_emoji_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_compose_emoji_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             picked = emoji::picker(ui, &mut q, &mut g, &recent);
         });

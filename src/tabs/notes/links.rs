@@ -130,7 +130,7 @@ pub fn show(ctx: &egui::Context, p: &mut Picker, cal: &CalendarState, mail: &Mai
         ctx.request_repaint_after(Duration::from_millis(120));
     }
 
-    let resp = egui::Modal::new(egui::Id::unique("wt_note_links")).backdrop_color(Color32::from_black_alpha(140)).show(ctx, |ui| {
+    let resp = egui::Modal::new(crate::scope::id("wt_note_links")).backdrop_color(Color32::from_black_alpha(140)).show(ctx, |ui| {
         ui.set_width(580.0);
         ui.set_min_height(470.0);
         ui.horizontal(|ui| {
@@ -278,7 +278,7 @@ fn dates(ui: &mut egui::Ui, p: &mut Picker) -> Option<NoteLink> {
     for k in 0..42 {
         let d = start + CDuration::days(k);
         let r = egui::Rect::from_min_size(rect.min + vec2(cell.x * (k % 7) as f32, cell.y * (1 + k / 7) as f32), cell).shrink(2.0);
-        let resp = ui.interact(r, egui::Id::unique(("wt_note_day", d)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(r, crate::scope::id(("wt_note_day", d)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.hovered() {
             painter.rect_filled(r, CornerRadius::same(8), theme::SURFACE_HI());
         }

@@ -1,6 +1,11 @@
 //! Barre de titre intégrée à l'app (la fenêtre n'a plus de cadre Windows) : bande invisible en
 //! haut pour déplacer la fenêtre (double-clic : agrandir / restaurer), boutons réduire,
 //! agrandir et fermer en haut à droite, bords pour redimensionner.
+//!
+//! Trois variantes, même dessin :
+//! - [`show`] : fenêtre principale ;
+//! - [`show_with_detach`] : fenêtre principale + bouton « Ouvrir dans une fenêtre » (onglet ouvert) ;
+//! - [`show_float`] : fenêtre d'un onglet détaché (titre, épingle « toujours au premier plan »).
 
 use eframe::egui::viewport::ResizeDirection;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, vec2};
@@ -20,13 +25,77 @@ enum Button {
     Close,
 }
 
+/// Bouton en plus, à gauche de « Réduire ».
+enum Extra<'a> {
+    None,
+    /// Détacher l'onglet ouvert ; mis à `true` au clic.
+    Detach(&'a mut bool),
+    /// Fenêtre détachée : titre affiché, épingle « toujours au premier plan ».
+    Float {
+        title: &'a str,
+        on_top: &'a mut bool,
+    },
+}
+
+/// Fenêtre principale.
 pub fn show(ctx: &egui::Context, window: Rect) {
+    show_inner(ctx, window, Extra::None);
+}
+
+/// Fenêtre principale, avec le bouton qui ouvre l'onglet affiché dans sa propre fenêtre.
+/// Renvoie `true` au clic.
+pub fn show_with_detach(ctx: &egui::Context, window: Rect) -> bool {
+    let mut clicked = false;
+    show_inner(ctx, window, Extra::Detach(&mut clicked));
+    clicked
+}
+
+/// Fenêtre d'un onglet détaché (la fermer ramène l'onglet dans WorkTable).
+pub fn show_float(ctx: &egui::Context, window: Rect, title: &str, on_top: &mut bool) {
+    show_inner(ctx, window, Extra::Float { title, on_top });
+}
+
+fn show_inner(ctx: &egui::Context, window: Rect, mut extra: Extra) {
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let floating = matches!(extra, Extra::Float { .. });
     egui::Area::new(egui::Id::unique("wt_titlebar")).order(egui::Order::Foreground).fixed_pos(window.min).show(ctx, |ui| {
         let bar = Rect::from_min_size(window.min, vec2(window.width(), HEIGHT));
         let buttons = Rect::from_min_max(Pos2::new(bar.right() - 3.0 * BUTTON_W, bar.top()), bar.max);
+        let extra_w = if matches!(extra, Extra::None) { 0.0 } else { BUTTON_W };
+        let extra_rect = Rect::from_min_size(Pos2::new(buttons.left() - BUTTON_W, bar.top()), vec2(BUTTON_W, HEIGHT));
+        match &mut extra {
+            Extra::None => {}
+            Extra::Detach(clicked) => {
+                let resp = ui
+                    .interact(extra_rect, egui::Id::unique("wt_titlebar_detach"), Sense::click())
+                    .on_hover_text(t!("Ouvrir cet onglet dans une nouvelle fenêtre", "Open this tab in a new window"));
+                if resp.hovered() {
+                    ui.painter().rect_filled(extra_rect, CornerRadius::ZERO, theme::overlay(22));
+                }
+                detach_icon(ui.painter(), extra_rect.center(), if resp.hovered() { theme::TEXT() } else { theme::TEXT_MUTED() });
+                if resp.clicked() {
+                    **clicked = true;
+                }
+            }
+            Extra::Float { title, on_top } => {
+                ui.painter().text(Pos2::new(bar.left() + 14.0, bar.center().y), egui::Align2::LEFT_CENTER, *title, egui::FontId::proportional(12.5), theme::TEXT_MUTED());
+                // Épingle : garde la fenêtre au-dessus des autres (allumée quand c'est le cas).
+                let tip = if **on_top { t!("Ne plus garder au premier plan", "Stop keeping on top") } else { t!("Toujours au premier plan", "Always on top") };
+                let resp = ui.interact(extra_rect, egui::Id::unique("wt_titlebar_pin"), Sense::click()).on_hover_text(tip);
+                let p = ui.painter();
+                if **on_top {
+                    p.rect_filled(extra_rect, CornerRadius::ZERO, theme::overlay(16));
+                } else if resp.hovered() {
+                    p.rect_filled(extra_rect, CornerRadius::ZERO, theme::overlay(22));
+                }
+                pin_icon(p, extra_rect.center(), if **on_top { theme::TEXT() } else { theme::TEXT_MUTED() }, **on_top);
+                if resp.clicked() {
+                    **on_top = !**on_top;
+                }
+            }
+        }
         // Déplacement : toute la bande sauf les boutons.
-        let drag = Rect::from_min_max(bar.min, Pos2::new(buttons.left(), bar.bottom()));
+        let drag = Rect::from_min_max(bar.min, Pos2::new(buttons.left() - extra_w, bar.bottom()));
         let resp = ui.interact(drag, egui::Id::unique("wt_titlebar_drag"), Sense::click_and_drag());
         if resp.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
@@ -40,6 +109,7 @@ pub fn show(ctx: &egui::Context, window: Rect) {
                 Button::Minimize => t!("Réduire", "Minimise"),
                 Button::Maximize if maximized => t!("Restaurer", "Restore"),
                 Button::Maximize => t!("Agrandir", "Maximise"),
+                Button::Close if floating => t!("Fermer (l'onglet revient dans WorkTable)", "Close (the tab goes back into WorkTable)"),
                 Button::Close if cfg!(windows) => t!("Fermer (WorkTable reste en arrière-plan)", "Close (WorkTable keeps running in the background)"),
                 Button::Close => t!("Fermer", "Close"),
             };
@@ -108,4 +178,26 @@ pub fn show(ctx: &egui::Context, window: Rect) {
             }
         }
     });
+}
+
+/// Punaise dessinée : tête, aiguille ; pleine quand l'option est active (repris de NAS).
+fn pin_icon(p: &egui::Painter, c: Pos2, color: Color32, on: bool) {
+    let s = Stroke::new(1.2, color);
+    let head = Rect::from_center_size(c + vec2(0.0, -3.0), vec2(8.0, 6.0));
+    if on {
+        p.rect_filled(head, CornerRadius::same(1), color);
+    } else {
+        p.rect_stroke(head, CornerRadius::same(1), s, egui::StrokeKind::Middle);
+    }
+    p.line_segment([c + vec2(-6.0, 0.5), c + vec2(6.0, 0.5)], s);
+    p.line_segment([c + vec2(0.0, 0.5), c + vec2(0.0, 7.0)], s);
+}
+
+/// « Ouvrir dans une fenêtre » : fenêtre en arrière, flèche qui en sort vers le haut à droite.
+fn detach_icon(p: &egui::Painter, c: Pos2, color: Color32) {
+    let s = Stroke::new(1.0, color);
+    p.rect_stroke(Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(9.0, 9.0)), CornerRadius::same(1), s, egui::StrokeKind::Middle);
+    p.line_segment([c + vec2(0.5, -0.5), c + vec2(5.0, -5.0)], s);
+    p.line_segment([c + vec2(1.5, -5.0), c + vec2(5.0, -5.0)], s);
+    p.line_segment([c + vec2(5.0, -5.0), c + vec2(5.0, -1.5)], s);
 }

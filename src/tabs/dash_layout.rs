@@ -371,7 +371,7 @@ fn show_inner(ui: &mut egui::Ui, rows: &mut Vec<DashRow>, free: Option<u64>, mut
     let stacked = width < STACK_BELOW;
     let origin = ui.cursor().min;
 
-    let board_id = egui::Id::unique(("wt_dash_board", free));
+    let board_id = crate::scope::id(("wt_dash_board", free));
     let mut board: Board = ctx.data(|d| d.get_temp(board_id)).unwrap_or_default();
     // Défilement : tout se décale d'un bloc, sans animation.
     if let Some(prev) = board.origin
@@ -476,7 +476,7 @@ fn show_inner(ui: &mut egui::Ui, rows: &mut Vec<DashRow>, free: Option<u64>, mut
         }
         // Barre de titre : poignée de déplacement (sous le contenu : ses boutons restent cliquables).
         if !stacked {
-            let grip = ui.interact(Rect::from_min_size(r.min, vec2(r.width(), GRIP_H)), egui::Id::unique(("wt_dash_grip", id.as_str())), Sense::drag());
+            let grip = ui.interact(Rect::from_min_size(r.min, vec2(r.width(), GRIP_H)), crate::scope::id(("wt_dash_grip", id.as_str())), Sense::drag());
             let grip = grip.on_hover_cursor(egui::CursorIcon::Grab);
             if grip.drag_started()
                 && let Some(p) = pointer
@@ -498,7 +498,7 @@ fn show_inner(ui: &mut egui::Ui, rows: &mut Vec<DashRow>, free: Option<u64>, mut
         if free.is_some() && board.drag.is_none() && board.resize.is_none() && ui.rect_contains_pointer(r) {
             let c = Pos2::new(r.right() - 18.0, r.top() + 18.0);
             let hit = Rect::from_center_size(c, vec2(22.0, 22.0));
-            let x = ui.interact(hit, egui::Id::unique(("wt_dash_remove", id.as_str())), Sense::click_and_drag()).on_hover_text(t!("Retirer ce panneau", "Remove this panel"));
+            let x = ui.interact(hit, crate::scope::id(("wt_dash_remove", id.as_str())), Sense::click_and_drag()).on_hover_text(t!("Retirer ce panneau", "Remove this panel"));
             let p = ui.painter();
             p.circle_filled(c, 10.0, if x.hovered() { crate::tabs::timeline::ACCENT } else { theme::SURFACE() });
             p.circle_stroke(c, 10.0, Stroke::new(1.0, if x.hovered() { crate::tabs::timeline::ACCENT } else { theme::BORDER() }));
@@ -515,7 +515,7 @@ fn show_inner(ui: &mut egui::Ui, rows: &mut Vec<DashRow>, free: Option<u64>, mut
         }
         // Coin de redimensionnement (par-dessus le contenu).
         let corner = Rect::from_min_size(r.max - vec2(CORNER, CORNER), vec2(CORNER, CORNER));
-        let cr = ui.interact(corner, egui::Id::unique(("wt_dash_resize", id.as_str())), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        let cr = ui.interact(corner, crate::scope::id(("wt_dash_resize", id.as_str())), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeNwSe);
         let active = board.resize.as_ref().is_some_and(|z| &z.id == id);
         if cr.hovered() || active || ui.rect_contains_pointer(r) {
             let ink = if cr.hovered() || active { theme::TEXT() } else { theme::TEXT_FAINT() };
@@ -543,7 +543,7 @@ fn show_inner(ui: &mut egui::Ui, rows: &mut Vec<DashRow>, free: Option<u64>, mut
         && let Some(sp) = board.springs.get(&id)
     {
         let r = sp.rect();
-        egui::Area::new(egui::Id::unique("wt_dash_floating")).order(egui::Order::Foreground).fixed_pos(r.min).interactable(false).show(&ctx, |ui| {
+        egui::Area::new(crate::scope::id("wt_dash_floating")).order(egui::Order::Foreground).fixed_pos(r.min).interactable(false).show(&ctx, |ui| {
             let shadow = egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(150) };
             ui.painter().add(shadow.as_shape(r, CornerRadius::same(12)));
             ui.style_mut().interaction.selectable_labels = false;

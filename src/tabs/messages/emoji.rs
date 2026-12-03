@@ -99,7 +99,7 @@ const FR: [(&str, &str); 40] = [
 
 /// Liste d'iOS (émojis de base, dans l'ordre Unicode ; les couleurs de peau sont des variantes).
 pub fn catalog(ctx: &egui::Context) -> Arc<Vec<&'static emojis::Emoji>> {
-    let id = egui::Id::unique("wt_emoji_catalog");
+    let id = crate::scope::id("wt_emoji_catalog");
     if let Some(c) = ctx.data(|d| d.get_temp::<Arc<Vec<&'static emojis::Emoji>>>(id)) {
         return c;
     }

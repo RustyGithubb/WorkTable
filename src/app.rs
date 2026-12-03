@@ -5,7 +5,7 @@ use crate::prefs::Prefs;
 use crate::tabs::mail::MailState;
 use crate::{sidebar, tabs, theme};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Tab {
     Dashboard,
     Calendar,
@@ -39,6 +39,100 @@ impl Tab {
             Tab::Custom(_) => t!("Onglet personnalisé", "Custom tab"),
         }
     }
+
+    /// Peut s'ouvrir dans sa propre fenêtre (voir `detach.rs`) : tous les grands onglets, pas les
+    /// Réglages (panneau superposé).
+    pub fn detachable(self) -> bool {
+        !matches!(self, Tab::Settings)
+    }
+}
+
+/// Ce qu'un onglet demande à l'app pendant son dessin (ouvrir un mail, un jour, un lien…),
+/// traité après coup par `WorkTableApp::apply_tab_out`, qu'il soit dans la fenêtre principale ou
+/// dans une fenêtre détachée.
+/// Navigation propre à une fenêtre détachée (onglet ouvert plusieurs fois) : le mail, la date,
+/// la conversation… de cette fenêtre. Échangée avec celle de l'état de l'onglet le temps de
+/// dessiner la fenêtre (`swap_view`), les données restant communes. Tableau de bord et onglets
+/// personnalisés n'ont pas de navigation propre.
+enum TabView {
+    Calendar(tabs::calendar::CalView),
+    Mail(tabs::mail::MailView),
+    Messages(tabs::messages::ChatView),
+    Notes(tabs::notes::NotesView),
+    Files(tabs::files::FilesView),
+    Plannings(tabs::plannings::PlanningsView),
+    Blueprint(tabs::blueprint::BlueprintView),
+}
+
+impl TabView {
+    fn tab(&self) -> Tab {
+        match self {
+            TabView::Calendar(_) => Tab::Calendar,
+            TabView::Mail(_) => Tab::Mail,
+            TabView::Messages(_) => Tab::Messages,
+            TabView::Notes(_) => Tab::Notes,
+            TabView::Files(_) => Tab::Files,
+            TabView::Plannings(_) => Tab::Plannings,
+            TabView::Blueprint(_) => Tab::Blueprint,
+        }
+    }
+}
+
+/// Réglages d'affichage rangés dans les préférences (panneau caché, liste masquée, sections
+/// repliées, nombre de jours) : chaque fenêtre a les siens, copiés de la fenêtre principale à son
+/// ouverture et échangés avec les préférences le temps de son dessin. Seule la fenêtre
+/// principale les enregistre.
+#[derive(Clone)]
+struct ViewPrefs {
+    mail_list_hidden: bool,
+    categories_collapsed: bool,
+    groups_collapsed: bool,
+    calendar_side_hidden: bool,
+    calendar_days: u8,
+    chat_side_hidden: bool,
+    chat_people_hidden: bool,
+    files_side_hidden: bool,
+    blueprint_side_hidden: bool,
+}
+
+impl ViewPrefs {
+    fn of(p: &Prefs) -> Self {
+        ViewPrefs {
+            mail_list_hidden: p.mail_list_hidden,
+            categories_collapsed: p.categories_collapsed,
+            groups_collapsed: p.groups_collapsed,
+            calendar_side_hidden: p.calendar_side_hidden,
+            calendar_days: p.calendar_days,
+            chat_side_hidden: p.chat_side_hidden,
+            chat_people_hidden: p.chat_people_hidden,
+            files_side_hidden: p.files_side_hidden,
+            blueprint_side_hidden: p.blueprint_side_hidden,
+        }
+    }
+
+    fn swap(&mut self, p: &mut Prefs) {
+        std::mem::swap(&mut self.mail_list_hidden, &mut p.mail_list_hidden);
+        std::mem::swap(&mut self.categories_collapsed, &mut p.categories_collapsed);
+        std::mem::swap(&mut self.groups_collapsed, &mut p.groups_collapsed);
+        std::mem::swap(&mut self.calendar_side_hidden, &mut p.calendar_side_hidden);
+        std::mem::swap(&mut self.calendar_days, &mut p.calendar_days);
+        std::mem::swap(&mut self.chat_side_hidden, &mut p.chat_side_hidden);
+        std::mem::swap(&mut self.chat_people_hidden, &mut p.chat_people_hidden);
+        std::mem::swap(&mut self.files_side_hidden, &mut p.files_side_hidden);
+        std::mem::swap(&mut self.blueprint_side_hidden, &mut p.blueprint_side_hidden);
+    }
+}
+
+/// Tout ce qui est propre à une fenêtre détachée : sa navigation et ses réglages d'affichage.
+struct WindowState {
+    view: Option<TabView>,
+    prefs: ViewPrefs,
+}
+
+#[derive(Default)]
+struct TabOut {
+    dash: Option<tabs::dashboard::DashAction>,
+    note: Option<tabs::notes::NotesAction>,
 }
 
 pub struct WorkTableApp {
@@ -55,6 +149,16 @@ pub struct WorkTableApp {
     timeline_due: bool,
     timeline_checked: std::time::Instant,
     current: Tab,
+    /// Onglets ouverts dans leur propre fenêtre (voir `detach.rs`).
+    detached: Vec<crate::detach::Detached>,
+    /// Position ou épingle d'une fenêtre changée, pas encore enregistrée.
+    windows_dirty: Option<std::time::Instant>,
+    /// Position et taille données à chaque fenêtre détachée à sa création (pas renvoyées ensuite).
+    window_init: std::collections::HashMap<u64, [f32; 4]>,
+    /// Fenêtre où la recherche Ctrl+Espace est affichée (principale ou détachée).
+    search_host: egui::ViewportId,
+    /// Navigation propre à chaque fenêtre détachée, par identifiant de fenêtre.
+    views: std::collections::HashMap<u64, WindowState>,
     account: Account,
     /// Service web HyperPlanning (identifiants, test de connexion).
     hyperplanning: crate::hyperplanning::HyperPlanning,
@@ -139,6 +243,11 @@ impl WorkTableApp {
             timeline_due: true,
             timeline_checked: now,
             current: Tab::Dashboard,
+            detached: crate::detach::load(),
+            windows_dirty: None,
+            window_init: Default::default(),
+            search_host: egui::ViewportId::ROOT,
+            views: Default::default(),
             account: Account::new(ctx.clone()),
             hyperplanning: crate::hyperplanning::HyperPlanning::new(ctx.clone()),
             plannings: Default::default(),
@@ -381,6 +490,10 @@ impl eframe::App for WorkTableApp {
 
     /// Fermeture : dernier enregistrement de la copie locale des conversations.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Fenêtres détachées : position retrouvée au prochain lancement.
+        if self.windows_dirty.take().is_some() {
+            crate::detach::save(&self.detached);
+        }
         // Aussi une modification pas encore repérée (faite sans action de l'utilisateur).
         if self.prefs_dirty.take().is_some() || prefs_fingerprint(&self.prefs) != self.prefs_print {
             self.prefs.save();
@@ -411,18 +524,16 @@ impl eframe::App for WorkTableApp {
                     self.calendar.on_ready(&self.account);
                     self.chat.on_ready();
                     self.drive.on_ready();
-                    self.mail.handle(Event::Ready, &self.account);
+                    self.mail_event(Event::Ready);
                 }
-                e @ (Event::Calendars(_) | Event::CalEvents { .. } | Event::CalSaved { .. } | Event::CalDeleted { .. } | Event::CalError(_)) => {
-                    self.calendar.handle(e, &self.account)
-                }
+                e @ (Event::Calendars(_) | Event::CalEvents { .. } | Event::CalSaved { .. } | Event::CalDeleted { .. } | Event::CalError(_)) => self.calendar_event(e),
                 Event::Chat(e) => {
                     if let crate::google::chat::ChatEvent::Messages { space, list, .. } = &e {
                         self.notify.on_chat_messages(space, list, &self.chat, &self.prefs);
                         self.blueprint.on_chat_messages(space, list, &self.chat, self.prefs.do_not_disturb);
                     }
                     let spaces = matches!(e, crate::google::chat::ChatEvent::Spaces(_));
-                    self.chat.handle(e, &self.account);
+                    self.chat_event(e);
                     if spaces {
                         self.notify.on_chat_spaces(&self.chat, &self.account, &self.prefs);
                         self.blueprint.on_chat_spaces(&self.chat, &self.account);
@@ -439,13 +550,13 @@ impl eframe::App for WorkTableApp {
                     }
                     self.notify.on_mails(&list, &self.prefs, true);
                     self.blueprint.on_mails(&list, true, &self.account);
-                    self.mail.handle(Event::Messages { label, list }, &self.account);
+                    self.mail_event(Event::Messages { label, list });
                 }
                 Event::Delta { mut changed, deleted } => {
                     tabs::mail::divert_spam(&self.account, &mut changed, &self.prefs.spam_senders);
                     self.notify.on_mails(&changed, &self.prefs, false);
                     self.blueprint.on_mails(&changed, false, &self.account);
-                    self.mail.handle(Event::Delta { changed, deleted }, &self.account);
+                    self.mail_event(Event::Delta { changed, deleted });
                 }
                 Event::BlueprintMail(full) => {
                     // Nom de la fiche contact de l'expéditeur (mots-clés du Blueprint).
@@ -476,7 +587,7 @@ impl eframe::App for WorkTableApp {
                     }
                     self.drive.handle(e, &self.account)
                 }
-                e => self.mail.handle(e, &self.account),
+                e => self.mail_event(e),
             }
         }
         // Événements mis en évidence dans le quadrillage : copies tenues à jour (enregistrées),
@@ -514,78 +625,24 @@ impl eframe::App for WorkTableApp {
         if let Some(id) = self.calendar.open_timer.take() {
             self.show_timer(ui.ctx(), id);
         }
-        let mut note_action = None;
-        let mut dash_action = None;
+        // Onglet affiché au début de l'image : si une action mène à un onglet détaché, c'est sa
+        // fenêtre qui passe au premier plan, la fenêtre principale garde son onglet.
+        let shown = self.current;
 
         // 1. L'onglet ouvert occupe toute la fenêtre.
         //    La marge gauche réserve la place de la barre flottante pour garder le contenu lisible.
+        let mut out = TabOut::default();
         egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG()).inner_margin(Margin { left: theme::CONTENT_LEFT_INSET, right: 32, top: 36, bottom: 32 })).show(
             ui,
-            |ui| match self.current {
-                Tab::Dashboard => {
-                    dash_action = tabs::dashboard::show(ui, &self.calendar, &mut self.mail, &mut self.chat.pins, &self.account, &mut self.prefs, &mut self.tasks, &mut self.links);
-                }
-                Tab::Calendar => tabs::calendar::show(ui, &mut self.calendar, &mut self.account, &mut self.prefs, &self.mail.contacts),
-                Tab::Mail => tabs::mail::show(ui, &mut self.mail, &mut self.account, &mut self.prefs),
-                Tab::Messages => tabs::messages::show(ui, &mut self.chat, &mut self.account, &mut self.prefs, &self.mail.contacts),
-                Tab::Notes => note_action = tabs::notes::show(ui, &mut self.notes, &self.calendar, &self.mail, &self.chat, &self.tasks, &self.account),
-                Tab::Files => {
-                    let links = tabs::files::author::Links { mail: &self.mail, chat: &self.chat, cal: &self.calendar };
-                    let action = tabs::files::show(ui, &mut self.drive, &mut self.account, &mut self.prefs, &links);
-                    if let Some(a) = action {
-                        self.drive_action(a);
-                    }
-                }
-                Tab::Plannings => tabs::plannings::show(ui, &mut self.plannings, &mut self.hyperplanning, &mut self.prefs.hp_favorites),
-                Tab::Blueprint => tabs::blueprint::show(ui, &mut self.blueprint, &mut self.prefs),
-                // Les Réglages sont un panneau superposé (pilule ⚙️), jamais l'onglet affiché.
-                Tab::Settings => {}
-                Tab::Custom(id) => {
-                    let mut d = tabs::dashboard::Deps {
-                        cal: &self.calendar,
-                        mail: &mut self.mail,
-                        pins: &mut self.chat.pins,
-                        acc: &self.account,
-                        tasks: &mut self.tasks,
-                        links: &mut self.links,
-                    };
-                    dash_action = tabs::custom::show(ui, &mut self.prefs, id, &mut d);
+            |ui| {
+                if self.is_detached(self.current) {
+                    self.detached_placeholder(ui, self.current);
+                } else {
+                    out = self.tab_ui(ui, self.current);
                 }
             },
         );
-
-        // Panneaux (tableau de bord, onglets personnalisés) : ouverture d'un mail, d'un jour…
-        match dash_action {
-            Some(tabs::dashboard::DashAction::Mail(id)) => {
-                self.mail.open_from_elsewhere(&self.account, &id);
-                self.current = Tab::Mail;
-            }
-            Some(tabs::dashboard::DashAction::Event(e)) => {
-                self.calendar.show_event(&e);
-                self.current = Tab::Calendar;
-            }
-            Some(tabs::dashboard::DashAction::Day(d)) => {
-                self.calendar.reveal_date(&self.prefs, d);
-                self.current = Tab::Calendar;
-            }
-            Some(tabs::dashboard::DashAction::GridEvent(e)) => {
-                self.calendar.reveal_event(&self.prefs, &e);
-                self.current = Tab::Calendar;
-            }
-            Some(tabs::dashboard::DashAction::Chat(space)) => self.go_to(crate::search::Target::Space(space)),
-            None => {}
-        }
-
-        // Liens d'une note vers le calendrier, un mail ou un fichier Drive.
-        match note_action {
-            Some(tabs::notes::NotesAction::Event(e)) => self.go_to(crate::search::Target::Event(e)),
-            Some(tabs::notes::NotesAction::Date(d)) => self.go_to(crate::search::Target::Date(d)),
-            Some(tabs::notes::NotesAction::Mail(id)) => self.go_to(crate::search::Target::Mail(id)),
-            Some(tabs::notes::NotesAction::Drive(f)) => self.go_to(crate::search::Target::Drive(f)),
-            Some(tabs::notes::NotesAction::Chat(s)) => self.go_to(crate::search::Target::Space(s)),
-            Some(tabs::notes::NotesAction::Task) => self.go_to(crate::search::Target::Task),
-            None => {}
-        }
+        self.apply_tab_out(out);
 
         // Liens entre onglets : écrire sur Chat depuis l'annuaire, un mail depuis Chat.
         if let Some(email) = self.mail.chat_to.take() {
@@ -623,8 +680,9 @@ impl eframe::App for WorkTableApp {
             _ => Vec::new(),
         };
         match sidebar::show(ui.ctx(), window_rect, self.current, &badges, &peeks) {
-            Some(sidebar::Nav::Tab(tab)) => self.current = tab,
+            Some(sidebar::Nav::Tab(tab)) => self.open_tab(ui.ctx(), tab),
             Some(sidebar::Nav::Go(t)) => self.go_to(*t),
+            Some(sidebar::Nav::Detach(tab, at)) => self.detach_at(ui.ctx(), tab, Some(at)),
             None => {}
         }
 
@@ -648,7 +706,7 @@ impl eframe::App for WorkTableApp {
         // ⚙️ ouvre ou ferme le panneau Réglages (pas un onglet).
         match sidebar::bottom_buttons(ui.ctx(), window_rect, self.current, self.update.badge()) {
             Some(Tab::Settings) => self.settings_panel.toggle(ui.ctx()),
-            Some(tab) => self.current = tab,
+            Some(tab) => self.open_tab(ui.ctx(), tab),
             None => {}
         }
 
@@ -663,23 +721,19 @@ impl eframe::App for WorkTableApp {
         // Panneau Réglages (fond flouté, par-dessus tout le reste).
         self.settings_panel.show(ui.ctx(), &mut self.prefs, &self.update);
 
-        // Barre de titre intégrée : déplacement, réduire / agrandir / fermer, redimensionnement.
-        crate::titlebar::show(ui.ctx(), window_rect);
+        // Barre de titre intégrée : déplacement, réduire / agrandir / fermer, redimensionnement ;
+        // plus « Ouvrir dans une fenêtre » pour l'onglet affiché.
+        if self.current.detachable() && !self.is_detached(self.current) {
+            if crate::titlebar::show_with_detach(ui.ctx(), window_rect) {
+                self.detach(ui.ctx(), self.current);
+            }
+        } else {
+            crate::titlebar::show(ui.ctx(), window_rect);
+        }
 
-        // 4. Recherche globale (Ctrl+Espace), par-dessus tout le reste.
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)) {
-            self.search.toggle(ui.ctx());
-        }
-        // Photos de profil des personnes proposées (copie locale chiffrée, sinon Google Chat).
-        if self.search.open {
-            self.chat.request_photos(&self.account);
-            tabs::messages::prepare_photos(&mut self.chat, ui.ctx());
-        }
-        if let Some(t) =
-            self.search.show(ui.ctx(), &self.account, &self.mail, &self.calendar, &self.chat, &self.tasks, &self.notes, &self.people, &self.prefs, self.hyperplanning.data())
-        {
-            self.go_to(t);
-        }
+        // 4. Recherche globale (Ctrl+Espace), par-dessus tout le reste (aussi dans les fenêtres
+        //    détachées : elle s'ouvre dans la fenêtre où on l'a demandée).
+        self.search_ui(ui.ctx(), egui::ViewportId::ROOT);
         // Fiche contact (clic droit sur une trace d'une personne, ou depuis la recherche).
         if let Some(a) = self.card.show(ui.ctx(), &mut self.people, &self.mail, &self.chat, &self.account) {
             self.card_action(a);
@@ -730,12 +784,404 @@ impl eframe::App for WorkTableApp {
                 ui.ctx().request_repaint_after(wait.saturating_sub(t.elapsed()).max(std::time::Duration::from_millis(50)));
             }
         }
+
+        // 2. Onglets détachés, chacun dans sa fenêtre (même dessin que ci-dessus).
+        self.detached_windows(ui.ctx());
+        if self.current != shown
+            && let Some(v) = self.tab_window(self.current)
+        {
+            ui.ctx().send_viewport_cmd_to(v, egui::ViewportCommand::Focus);
+            self.current = shown;
+        }
+
         // Animation d'ouverture / fermeture (arrière-plan), sur tout ce qui vient d'être dessiné.
         crate::background::paint(ui.ctx());
     }
 }
 
 impl WorkTableApp {
+    /// Onglet affiché dans une ou plusieurs fenêtres détachées : on le signale, avec de quoi le
+    /// ramener ou en ouvrir une autre.
+    fn detached_placeholder(&mut self, ui: &mut egui::Ui, tab: Tab) {
+        let n = self.detached.iter().filter(|d| d.tab == tab).count();
+        ui.add_space(ui.available_height() * 0.3);
+        let title = if n > 1 {
+            tf!("Onglet ouvert dans {} fenêtres séparées", "Tab open in {} separate windows", n)
+        } else {
+            t!("Onglet ouvert dans une fenêtre séparée", "Tab open in a separate window").to_string()
+        };
+        crate::widgets::empty_state(ui, &title, tab.label());
+        ui.add_space(12.0);
+        ui.vertical_centered(|ui| {
+            if ui.button(t!("Ramener ici", "Bring back here")).clicked() {
+                self.reattach(tab);
+            }
+            if ui.button(t!("Afficher la fenêtre", "Show the window")).clicked()
+                && let Some(v) = self.tab_window(tab)
+            {
+                ui.ctx().send_viewport_cmd_to(v, egui::ViewportCommand::Focus);
+            }
+            if ui.button(t!("Ouvrir une autre fenêtre", "Open another window")).clicked() {
+                self.detach(ui.ctx(), tab);
+            }
+        });
+    }
+
+    /// Fenêtre détachée de `tab` à mettre au premier plan (la plus récente), s'il y en a une.
+    fn tab_window(&self, tab: Tab) -> Option<egui::ViewportId> {
+        self.detached.iter().rev().find(|d| d.tab == tab).map(|d| d.viewport())
+    }
+
+    /// Clic sur un onglet (barre latérale, pilule du bas) : détaché, sa fenêtre passe devant ;
+    /// sinon il s'affiche dans la fenêtre principale.
+    fn open_tab(&mut self, ctx: &egui::Context, tab: Tab) {
+        match self.tab_window(tab) {
+            Some(v) => ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Focus),
+            None => self.current = tab,
+        }
+    }
+
+    /// Recherche globale dans la fenêtre `host` (principale ou détachée) : Ctrl+Espace l'ouvre ou
+    /// la ferme dans la fenêtre où on l'a tapé ; ouverte ailleurs, elle y est fermée et rouverte ici.
+    fn search_ui(&mut self, ctx: &egui::Context, host: egui::ViewportId) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)) {
+            if self.search.open && self.search_host != host {
+                self.search.toggle(ctx);
+            }
+            self.search_host = host;
+            self.search.toggle(ctx);
+        }
+        if self.search_host != host {
+            return;
+        }
+        // Photos de profil des personnes proposées (copie locale chiffrée, sinon Google Chat).
+        if self.search.open {
+            self.chat.request_photos(&self.account);
+            tabs::messages::prepare_photos(&mut self.chat, ctx);
+        }
+        if let Some(t) =
+            self.search.show(ctx, &self.account, &self.mail, &self.calendar, &self.chat, &self.tasks, &self.notes, &self.people, &self.prefs, self.hyperplanning.data())
+        {
+            self.go_to(t);
+        }
+    }
+
+    /// Navigation de départ d'une nouvelle fenêtre de `tab` (copiée sur la fenêtre principale).
+    fn new_view(&self, tab: Tab) -> Option<TabView> {
+        Some(match tab {
+            Tab::Calendar => TabView::Calendar(self.calendar.new_view()),
+            Tab::Mail => TabView::Mail(self.mail.new_view()),
+            Tab::Messages => TabView::Messages(self.chat.new_view()),
+            Tab::Notes => TabView::Notes(self.notes.new_view()),
+            Tab::Files => TabView::Files(self.drive.new_view()),
+            Tab::Plannings => TabView::Plannings(self.plannings.new_view()),
+            Tab::Blueprint => TabView::Blueprint(self.blueprint.new_view()),
+            Tab::Dashboard | Tab::Settings | Tab::Custom(_) => return None,
+        })
+    }
+    /// Entre dans une fenêtre détachée (ou en ressort : même appel) : sa navigation et ses réglages
+    /// d'affichage prennent la place de ceux de la fenêtre principale.
+    fn enter_window(&mut self, ws: &mut WindowState) {
+        if let Some(v) = ws.view.as_mut() {
+            self.swap_view(v);
+        }
+        ws.prefs.swap(&mut self.prefs);
+    }
+
+    /// Donne un événement à chaque fenêtre détachée de `tab`, avec sa propre vue : chacune y
+    /// réagit comme la fenêtre principale (liste de son dossier, mail qu'elle ouvre, rédaction
+    /// qu'elle envoie…). À appeler après le traitement par la fenêtre principale.
+    fn broadcast(&mut self, tab: Tab, mut f: impl FnMut(&mut Self)) {
+        let mut views = std::mem::take(&mut self.views);
+        for ws in views.values_mut() {
+            if let Some(v) = ws.view.as_mut().filter(|v| v.tab() == tab) {
+                self.swap_view(v);
+                f(self);
+                self.swap_view(v);
+            }
+        }
+        self.views = views;
+    }
+
+    fn mail_event(&mut self, e: Event) {
+        self.mail.handle(e.clone(), &self.account);
+        self.broadcast(Tab::Mail, |s| s.mail.handle(e.clone(), &s.account));
+    }
+
+    fn calendar_event(&mut self, e: Event) {
+        self.calendar.handle(e.clone(), &self.account);
+        self.broadcast(Tab::Calendar, |s| s.calendar.handle(e.clone(), &s.account));
+    }
+
+    fn chat_event(&mut self, e: crate::google::chat::ChatEvent) {
+        self.chat.handle(e.clone(), &self.account);
+        self.broadcast(Tab::Messages, |s| s.chat.handle(e.clone(), &s.account));
+    }
+
+    /// Échange la navigation d'une fenêtre avec celle de l'état de son onglet (avant et après
+    /// son dessin).
+    fn swap_view(&mut self, v: &mut TabView) {
+        match v {
+            TabView::Calendar(v) => self.calendar.swap_view(v),
+            TabView::Mail(v) => self.mail.swap_view(v),
+            TabView::Messages(v) => self.chat.swap_view(v),
+            TabView::Notes(v) => self.notes.swap_view(v),
+            TabView::Files(v) => self.drive.swap_view(v),
+            TabView::Plannings(v) => self.plannings.swap_view(v),
+            TabView::Blueprint(v) => self.blueprint.swap_view(v),
+        }
+    }
+
+    fn is_detached(&self, tab: Tab) -> bool {
+        self.detached.iter().any(|d| d.tab == tab)
+    }
+
+    /// Ouvre `tab` dans une nouvelle fenêtre (plusieurs fenêtres du même onglet possibles).
+    fn detach(&mut self, ctx: &egui::Context, tab: Tab) {
+        self.detach_at(ctx, tab, None);
+    }
+
+    /// Même chose, la fenêtre placée sous `at` (point de la fenêtre principale où l'icône de
+    /// l'onglet a été relâchée, voir `sidebar::tear_off`).
+    fn detach_at(&mut self, ctx: &egui::Context, tab: Tab, at: Option<egui::Pos2>) {
+        if !tab.detachable() {
+            return;
+        }
+        // Point de l'écran : position de la fenêtre principale + point relâché.
+        let screen = at.and_then(|p| ctx.input(|i| i.viewport().inner_rect).map(|r| [r.min.x + p.x, r.min.y + p.y]));
+        let w = crate::detach::new(tab, &self.detached, screen);
+        let v = w.viewport();
+        self.detached.push(w);
+        crate::detach::save(&self.detached);
+        ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Focus);
+    }
+
+    /// Ramène `tab` dans la fenêtre principale (toutes ses fenêtres se ferment).
+    fn reattach(&mut self, tab: Tab) {
+        for d in self.detached.iter().filter(|d| d.tab == tab) {
+            self.views.remove(&d.id);
+            self.window_init.remove(&d.id);
+        }
+        self.detached.retain(|d| d.tab != tab);
+        crate::detach::save(&self.detached);
+        self.current = tab;
+    }
+
+    /// Titre de la fenêtre d'un onglet détaché (numérotée quand l'onglet en a plusieurs).
+    fn window_title(&self, w: &crate::detach::Detached) -> String {
+        let tab = w.tab;
+        let name = match tab {
+            Tab::Custom(id) => crate::gallery::tab(&self.prefs, id).map(|t| t.name.clone()).unwrap_or_else(|| tab.label().to_string()),
+            _ => tab.label().to_string(),
+        };
+        let same: Vec<u64> = self.detached.iter().filter(|d| d.tab == tab).map(|d| d.id).collect();
+        match same.iter().position(|id| *id == w.id) {
+            Some(i) if same.len() > 1 => format!("{name} ({}) — WorkTable", i + 1),
+            _ => format!("{name} — WorkTable"),
+        }
+    }
+
+    /// Fenêtres des onglets détachés (vraies fenêtres Windows, même barre de titre maison) ;
+    /// fermer la dernière fenêtre d'un onglet le ramène dans la fenêtre principale.
+    fn detached_windows(&mut self, ctx: &egui::Context) {
+        // WorkTable caché (✕ ou Ctrl+Maj+Espace) : ses fenêtres détachées se cachent aussi (non
+        // dessinées, elles se ferment) et reviennent à leur place quand il réapparaît.
+        if crate::background::hidden() || crate::background::closing() {
+            self.window_init.clear();
+            return;
+        }
+        // Onglet personnalisé supprimé : ses fenêtres disparaissent.
+        let before = self.detached.len();
+        let prefs = &self.prefs;
+        self.detached.retain(|d| !matches!(d.tab, Tab::Custom(id) if crate::gallery::tab(prefs, id).is_none()));
+        let mut changed = self.detached.len() != before;
+        let mut closed = Vec::new();
+        // Conversations ouvertes dans les fenêtres Messages : relues et marquées lues aussi.
+        self.chat.extra_open =
+            self.views.values().filter_map(|w| if let Some(TabView::Messages(c)) = &w.view { tabs::messages::ChatState::view_open(c).map(str::to_string) } else { None }).collect();
+        for i in 0..self.detached.len() {
+            let d = self.detached[i].clone();
+            let title = self.window_title(&d);
+            let level = if d.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+            // Position et taille données à la création seulement : les renvoyer à chaque image
+            // lutterait contre le déplacement en cours (saccades).
+            let init = *self.window_init.entry(d.id).or_insert(d.rect);
+            let builder = egui::ViewportBuilder::default()
+                .with_title(&title)
+                .with_position([init[0], init[1]])
+                .with_inner_size([init[2], init[3]])
+                .with_min_inner_size(crate::detach::MIN_SIZE)
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_window_level(level);
+            let mut on_top = d.on_top;
+            let mut rect = d.rect;
+            let mut close = false;
+            let mut out = TabOut::default();
+            // Vue propre à cette fenêtre (créée à sa première image).
+            let mut ws = self.views.remove(&d.id).unwrap_or_else(|| WindowState { view: self.new_view(d.tab), prefs: ViewPrefs::of(&self.prefs) });
+            // Onglet de la fenêtre principale avant cette fenêtre (recherche, actions de l'onglet).
+            let before = self.current;
+            ctx.show_viewport_immediate(d.viewport(), builder, |ui, _class| {
+                let ctx = ui.ctx().clone();
+                let window = ui.max_rect();
+                let margin = Margin { left: 32, right: 32, top: (crate::titlebar::HEIGHT + 6.0) as i8, bottom: 32 };
+                egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG()).inner_margin(margin)).show(ui, |ui| {
+                    // Espace propre à cette fenêtre : défilement, tailles et replis séparés des
+                    // autres fenêtres du même onglet.
+                    // Règle d'or : la fenêtre dessine l'onglet avec SA vue (navigation, réglages
+                    // d'affichage, identifiants d'interface), échangée puis rendue ; seules les
+                    // données sont communes.
+                    ui.push_id(("wt_window", d.id), |ui| {
+                        self.enter_window(&mut ws);
+                        out = crate::scope::within(d.id, || self.tab_ui(ui, d.tab));
+                        // Brouillon de cette fenêtre enregistré automatiquement, comme celui de la principale.
+                        if d.tab == Tab::Mail {
+                            self.mail.track_draft(&self.account);
+                        }
+                        self.enter_window(&mut ws);
+                    });
+                });
+                crate::titlebar::show_float(&ctx, window, &title, &mut on_top);
+                // Ctrl+Espace : la recherche s'ouvre dans cette fenêtre.
+                self.search_ui(&ctx, d.viewport());
+                // Émojis en couleur, comme dans la fenêtre principale.
+                crate::emoji_img::colorize_frame(&ctx);
+                // Position et taille retenues (fenêtre non agrandie).
+                if let Some(r) = ctx.input(|i| i.viewport().outer_rect)
+                    && !ctx.input(|i| i.viewport().maximized.unwrap_or(false))
+                {
+                    rect = [r.left(), r.top(), r.width(), r.height()];
+                }
+                close = ctx.input(|i| i.viewport().close_requested());
+            });
+            // Action faite dans la fenêtre détachée qui change l'onglet de la fenêtre principale
+            // (ouvrir un mail depuis un tableau de bord détaché…) : la fenêtre principale passe devant.
+            self.views.insert(d.id, ws);
+            self.apply_tab_out(out);
+            if self.current != before {
+                match self.tab_window(self.current) {
+                    // Onglet visé lui-même détaché : sa fenêtre passe devant, la principale garde le sien.
+                    Some(v) => {
+                        ctx.send_viewport_cmd_to(v, egui::ViewportCommand::Focus);
+                        self.current = before;
+                    }
+                    None => {
+                        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                        ctx.request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                }
+            }
+            if let Some(w) = self.detached.get_mut(i)
+                && (w.on_top != on_top || w.rect != rect)
+            {
+                w.on_top = on_top;
+                w.rect = rect;
+                changed = true;
+            }
+            if close {
+                closed.push((d.id, d.tab));
+            }
+        }
+        for (id, tab) in closed {
+            self.detached.retain(|d| d.id != id);
+            self.window_init.remove(&id);
+            self.views.remove(&id);
+            // Dernière fenêtre de l'onglet fermée : la fenêtre principale l'affiche.
+            if !self.is_detached(tab) {
+                self.current = tab;
+            }
+            changed = true;
+        }
+        // Enregistré 1 s après le dernier changement (pas à chaque image pendant un déplacement).
+        if changed {
+            self.windows_dirty = Some(std::time::Instant::now());
+        }
+        if let Some(t) = self.windows_dirty
+            && t.elapsed() >= std::time::Duration::from_secs(1)
+        {
+            self.windows_dirty = None;
+            crate::detach::save(&self.detached);
+        } else if self.windows_dirty.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// Dessine un onglet : une seule fonction pour la fenêtre principale et les fenêtres
+    /// détachées (aucun onglet n'a de code propre à l'une ou l'autre).
+    fn tab_ui(&mut self, ui: &mut egui::Ui, tab: Tab) -> TabOut {
+        let mut out = TabOut::default();
+        match tab {
+            Tab::Dashboard => {
+                out.dash = tabs::dashboard::show(ui, &self.calendar, &mut self.mail, &mut self.chat.pins, &self.account, &mut self.prefs, &mut self.tasks, &mut self.links);
+            }
+            Tab::Calendar => tabs::calendar::show(ui, &mut self.calendar, &mut self.account, &mut self.prefs, &self.mail.contacts),
+            Tab::Mail => tabs::mail::show(ui, &mut self.mail, &mut self.account, &mut self.prefs),
+            Tab::Messages => tabs::messages::show(ui, &mut self.chat, &mut self.account, &mut self.prefs, &self.mail.contacts),
+            Tab::Notes => out.note = tabs::notes::show(ui, &mut self.notes, &self.calendar, &self.mail, &self.chat, &self.tasks, &self.account),
+            Tab::Files => {
+                let links = tabs::files::author::Links { mail: &self.mail, chat: &self.chat, cal: &self.calendar };
+                let action = tabs::files::show(ui, &mut self.drive, &mut self.account, &mut self.prefs, &links);
+                if let Some(a) = action {
+                    self.drive_action(a);
+                }
+            }
+            Tab::Plannings => tabs::plannings::show(ui, &mut self.plannings, &mut self.hyperplanning, &mut self.prefs.hp_favorites),
+            Tab::Blueprint => tabs::blueprint::show(ui, &mut self.blueprint, &mut self.prefs),
+            // Les Réglages sont un panneau superposé (pilule ⚙️), jamais l'onglet affiché.
+            Tab::Settings => {}
+            Tab::Custom(id) => {
+                let mut d = tabs::dashboard::Deps {
+                    cal: &self.calendar,
+                    mail: &mut self.mail,
+                    pins: &mut self.chat.pins,
+                    acc: &self.account,
+                    tasks: &mut self.tasks,
+                    links: &mut self.links,
+                };
+                out.dash = tabs::custom::show(ui, &mut self.prefs, id, &mut d);
+            }
+        }
+        out
+    }
+
+    /// Demandes faites par un onglet pendant son dessin.
+    fn apply_tab_out(&mut self, out: TabOut) {
+        let TabOut { dash: dash_action, note: note_action } = out;
+        // Panneaux (tableau de bord, onglets personnalisés) : ouverture d'un mail, d'un jour…
+        match dash_action {
+            Some(tabs::dashboard::DashAction::Mail(id)) => {
+                self.mail.open_from_elsewhere(&self.account, &id);
+                self.current = Tab::Mail;
+            }
+            Some(tabs::dashboard::DashAction::Event(e)) => {
+                self.calendar.show_event(&e);
+                self.current = Tab::Calendar;
+            }
+            Some(tabs::dashboard::DashAction::Day(d)) => {
+                self.calendar.reveal_date(&self.prefs, d);
+                self.current = Tab::Calendar;
+            }
+            Some(tabs::dashboard::DashAction::GridEvent(e)) => {
+                self.calendar.reveal_event(&self.prefs, &e);
+                self.current = Tab::Calendar;
+            }
+            Some(tabs::dashboard::DashAction::Chat(space)) => self.go_to(crate::search::Target::Space(space)),
+            None => {}
+        }
+
+        // Liens d'une note vers le calendrier, un mail ou un fichier Drive.
+        match note_action {
+            Some(tabs::notes::NotesAction::Event(e)) => self.go_to(crate::search::Target::Event(e)),
+            Some(tabs::notes::NotesAction::Date(d)) => self.go_to(crate::search::Target::Date(d)),
+            Some(tabs::notes::NotesAction::Mail(id)) => self.go_to(crate::search::Target::Mail(id)),
+            Some(tabs::notes::NotesAction::Drive(f)) => self.go_to(crate::search::Target::Drive(f)),
+            Some(tabs::notes::NotesAction::Chat(s)) => self.go_to(crate::search::Target::Space(s)),
+            Some(tabs::notes::NotesAction::Task) => self.go_to(crate::search::Target::Task),
+            None => {}
+        }
+    }
+
     /// Se rend sur un résultat de la recherche globale.
     fn go_to(&mut self, t: crate::search::Target) {
         use crate::search::Target;

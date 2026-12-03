@@ -81,8 +81,8 @@ fn body(ctx: &egui::Context, p: &mut Panel, chat: &ChatState, book: &Contacts) -
     let screen = ctx.content_rect();
     let (k, backdrop_click) = p.bg.show(ctx, "wt_manage_backdrop");
     let mut out = backdrop_click.then_some(Request::Close);
-    let query_id = egui::Id::unique("wt_manage_query");
-    let name_id = egui::Id::unique("wt_manage_name");
+    let query_id = crate::scope::id("wt_manage_query");
+    let name_id = crate::scope::id("wt_manage_name");
 
     // Membres actuels (adresses, pour ne pas les reproposer).
     let current: Vec<(Member, String, String)> = match &p.members {
@@ -139,7 +139,7 @@ fn body(ctx: &egui::Context, p: &mut Panel, chat: &ChatState, book: &Contacts) -
     let w = 560.0_f32.min(screen.width() - 40.0);
     let top = screen.top() + screen.height() * 0.16 - (1.0 - k) * 12.0;
     let mut remove: Option<String> = None;
-    egui::Area::new(egui::Id::unique("wt_manage_box")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_manage_box")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
         ui.multiply_opacity(k);
         overlay_frame().show(ui, |ui| {
             ui.set_width(w - 28.0);
@@ -225,7 +225,7 @@ fn body(ctx: &egui::Context, p: &mut Panel, chat: &ChatState, book: &Contacts) -
             ui.label(RichText::new(help).small().color(theme::TEXT_FAINT()));
         });
     });
-    ctx.move_to_top(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("wt_manage_box")));
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Tooltip, crate::scope::id("wt_manage_box")));
 
     if let Some(i) = add
         && let Some(r) = rows.get(i)

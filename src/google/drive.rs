@@ -69,6 +69,7 @@ pub enum Source {
     Search(String),
 }
 
+#[derive(Clone)]
 pub enum DriveEvent {
     Listing {
         source: Source,

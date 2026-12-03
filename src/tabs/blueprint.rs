@@ -351,7 +351,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut BlueprintState, prefs: &mut crate::prefs
     // Plein écran : le graph s'étend de sa place jusqu'à toute la fenêtre (ease in-out) ; le titre
     // et la liste des graphs restent, en flottant par-dessus.
     let window = ui.ctx().content_rect();
-    let kf = ui.ctx().animate_bool_with_time_and_easing(egui::Id::unique("wt_bp_full"), st.fullscreen, FULL_TIME, egui::emath::easing::cubic_in_out);
+    let kf = ui.ctx().animate_bool_with_time_and_easing(crate::scope::id("wt_bp_full"), st.fullscreen, FULL_TIME, egui::emath::easing::cubic_in_out);
 
     // Le titre, la liste et le graph ont chacun leur calque, en permanence : un calque créé au
     // moment du plein écran resterait invisible une image (egui le mesure d'abord), d'où un
@@ -519,7 +519,7 @@ fn row(ui: &mut egui::Ui, st: &mut BlueprintState, i: usize, salt: &str, act: &m
     let selected = st.selected.as_deref() == Some(&g.id);
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-    let id = egui::Id::unique(("wt_bp_row", salt, &g.id));
+    let id = crate::scope::id(("wt_bp_row", salt, &g.id));
 
     // Renommage sur place (une seule des deux lignes si le graph est aussi en favori).
     if salt == "all"
@@ -693,7 +693,7 @@ fn header(ui: &mut egui::Ui, n: usize) {
 /// première ouverture de l'onglet) : cette fois-là, le contenu est dessiné sur place pendant que
 /// le calque se mesure, invisible.
 fn float(ui: &mut egui::Ui, salt: &str, order: egui::Order, rect: Rect, fade: bool, body: impl FnOnce(&mut egui::Ui)) {
-    let id = egui::Id::unique(salt);
+    let id = crate::scope::id(salt);
     let interactable = salt != "wt_bp_header_float";
     let area = egui::Area::new(id).order(order).fixed_pos(rect.min).constrain(false).movable(false).interactable(interactable).fade_in(fade);
     let place = |ui: &mut egui::Ui, body: Box<dyn FnOnce(&mut egui::Ui) + '_>| {
@@ -922,7 +922,7 @@ fn controls(ctx: &egui::Context, pos: Pos2, full: bool, side_hidden: bool, zoom:
     let mut out = None;
     // Calque au premier plan : au-dessus du graph, même agrandi (il ne reçoit pas les clics de
     // la pilule).
-    egui::Area::new(egui::Id::unique("wt_bp_controls")).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_bp_controls")).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
         egui::Frame::new()
             .fill(Color32::from_rgb(0x1A, 0x1A, 0x1A))
             .stroke(Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3A, 0x3A)))
@@ -1097,7 +1097,7 @@ fn fullscreen_icon(p: &egui::Painter, c: Pos2, color: Color32, exit: bool) {
 /// Journal dans son propre calque, au-dessus du graph (même agrandi) : la molette y fait
 /// défiler le journal au lieu de zoomer le graph.
 fn log_panel(ui: &mut egui::Ui, rect: Rect, st: &mut BlueprintState, now: f64) {
-    egui::Area::new(egui::Id::unique("wt_bp_log_float")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).fade_in(false).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("wt_bp_log_float")).order(egui::Order::Foreground).fixed_pos(rect.min).constrain(false).fade_in(false).show(ui.ctx(), |ui| {
         let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
         log_body(ui, r, st, now);
     });
@@ -1184,7 +1184,7 @@ fn sample_window(ctx: &egui::Context, st: &mut BlueprintState) {
     let s = &mut g.sample;
     let mut close = false;
     let max_h = (ctx.content_rect().bottom() - pos.y - 16.0).max(200.0);
-    egui::Area::new(egui::Id::unique("wt_bp_sample")).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_bp_sample")).order(egui::Order::Foreground).fixed_pos(pos).fade_in(false).show(ctx, |ui| {
         egui::Frame::new()
             .fill(Color32::from_rgb(0x1A, 0x1A, 0x1A))
             .stroke(Stroke::new(1.0, Color32::from_rgb(0x3A, 0x3A, 0x3A)))
@@ -1263,7 +1263,7 @@ fn delete_dialog(ctx: &egui::Context, st: &mut BlueprintState) {
     let Some(id) = st.confirm_delete.clone() else { return };
     let name = st.graphs.iter().find(|g| g.id == id).map(|g| g.name.clone()).unwrap_or_default();
     let mut close = false;
-    let r = egui::Modal::new(egui::Id::unique("wt_bp_delete")).show(ctx, |ui| {
+    let r = egui::Modal::new(crate::scope::id("wt_bp_delete")).show(ctx, |ui| {
         ui.set_width(360.0);
         ui.label(RichText::new(t!("Supprimer le graph ?", "Delete the graph?")).size(16.0).strong());
         ui.add_space(4.0);
@@ -1283,6 +1283,59 @@ fn delete_dialog(ctx: &egui::Context, st: &mut BlueprintState) {
     });
     if close || r.should_close() {
         st.confirm_delete = None;
+    }
+}
+
+/// Navigation d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) : graph
+/// ouvert et sa vue du canevas (déplacement, zoom, sélection), recherche, simulation affichée,
+/// panneaux ouverts. Les graphs, leur moteur d'exécution et l'historique restent communs.
+pub struct BlueprintView {
+    selected: Option<String>,
+    query: String,
+    rename: Option<(String, String, bool)>,
+    confirm_delete: Option<String>,
+    canvas: canvas::Canvas,
+    trace: Option<sim::Trace>,
+    sim_started: Option<f64>,
+    sim_at: Option<chrono::DateTime<chrono::Local>>,
+    log_open: bool,
+    sample_open: bool,
+    sample_pos: Pos2,
+    fullscreen: bool,
+}
+
+impl BlueprintState {
+    /// Vue d'une nouvelle fenêtre : même graph que la fenêtre principale, canevas neuf.
+    pub fn new_view(&self) -> BlueprintView {
+        BlueprintView {
+            selected: self.selected.clone(),
+            query: String::new(),
+            rename: None,
+            confirm_delete: None,
+            canvas: canvas::Canvas::default(),
+            trace: None,
+            sim_started: None,
+            sim_at: None,
+            log_open: false,
+            sample_open: false,
+            sample_pos: Pos2::ZERO,
+            fullscreen: false,
+        }
+    }
+
+    pub fn swap_view(&mut self, v: &mut BlueprintView) {
+        std::mem::swap(&mut self.selected, &mut v.selected);
+        std::mem::swap(&mut self.query, &mut v.query);
+        std::mem::swap(&mut self.rename, &mut v.rename);
+        std::mem::swap(&mut self.confirm_delete, &mut v.confirm_delete);
+        std::mem::swap(&mut self.canvas, &mut v.canvas);
+        std::mem::swap(&mut self.trace, &mut v.trace);
+        std::mem::swap(&mut self.sim_started, &mut v.sim_started);
+        std::mem::swap(&mut self.sim_at, &mut v.sim_at);
+        std::mem::swap(&mut self.log_open, &mut v.log_open);
+        std::mem::swap(&mut self.sample_open, &mut v.sample_open);
+        std::mem::swap(&mut self.sample_pos, &mut v.sample_pos);
+        std::mem::swap(&mut self.fullscreen, &mut v.fullscreen);
     }
 }
 

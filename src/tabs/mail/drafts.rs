@@ -28,8 +28,9 @@ pub struct Drafts {
     /// Empreinte du contenu à la création (brouillon jamais modifié), au dernier enregistrement.
     pristine: HashMap<u64, u64>,
     saved: HashMap<u64, u64>,
-    /// Dernière empreinte vue du brouillon ouvert, et moment de son dernier changement.
-    seen: Option<(u64, u64, Instant)>,
+    /// Par brouillon ouvert (un par fenêtre de l'onglet Mail) : dernière empreinte vue et moment
+    /// de son dernier changement.
+    seen: HashMap<u64, (u64, Instant)>,
     /// Enregistrements Gmail en cours ; à faire (brouillons rangés) ; brouillons Gmail à supprimer.
     in_flight: HashSet<u64>,
     to_push: Vec<u64>,
@@ -101,6 +102,7 @@ impl Drafts {
             return;
         }
         self.parked.retain(|p| p.local_id != d.local_id);
+        self.seen.remove(&d.local_id);
         let fp = fingerprint(&d);
         if self.saved.get(&d.local_id) != Some(&fp) {
             self.to_push.push(d.local_id);
@@ -108,7 +110,6 @@ impl Drafts {
         }
         self.parked.insert(0, d);
         self.parked.truncate(MAX_PARKED);
-        self.seen = None;
         self.persist(None);
     }
 
@@ -116,7 +117,7 @@ impl Drafts {
     pub fn take(&mut self, local_id: u64) -> Option<Draft> {
         let i = self.parked.iter().position(|d| d.local_id == local_id)?;
         let d = self.parked.remove(i);
-        self.seen = None;
+        self.seen.remove(&local_id);
         Some(d)
     }
 
@@ -154,16 +155,13 @@ impl Drafts {
                 }
             }
         }
-        let Some(d) = current else {
-            self.seen = None;
-            return;
-        };
+        let Some(d) = current else { return };
         let fp = fingerprint(d);
-        match self.seen {
-            Some((id, f, _)) if id == d.local_id && f == fp => {}
-            _ => self.seen = Some((d.local_id, fp, Instant::now())),
+        let seen = self.seen.entry(d.local_id).or_insert((fp, Instant::now()));
+        if seen.0 != fp {
+            *seen = (fp, Instant::now());
         }
-        let Some((_, _, at)) = self.seen else { return };
+        let at = seen.1;
         if at.elapsed() < IDLE || self.saved.get(&d.local_id) == Some(&fp) || !self.worth_keeping(d) {
             return;
         }

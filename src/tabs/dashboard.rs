@@ -500,7 +500,7 @@ fn reminders(ui: &mut egui::Ui, tasks: &mut Tasks) {
 }
 
 fn flash_id() -> egui::Id {
-    egui::Id::unique("wt_timer_flash")
+    crate::scope::id("wt_timer_flash")
 }
 
 /// Met en évidence un rappel minuté dans le panneau Rappels (depuis le calendrier ou une notification).
@@ -557,14 +557,14 @@ struct TimerForm {
 }
 
 fn form_id() -> egui::Id {
-    egui::Id::unique("wt_timer_form")
+    crate::scope::id("wt_timer_form")
 }
 
 /// Bouton « + » en bas à droite du panneau : menu d'actions (rappel minuté…).
 fn add_button(ui: &mut egui::Ui, panel: Rect, tasks: &mut Tasks) {
     let c = Pos2::new(panel.right() - 16.0, panel.bottom() - 16.0);
     let r = Rect::from_center_size(c, vec2(30.0, 30.0));
-    let resp = ui.interact(r, egui::Id::unique("wt_reminders_add"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t!("Ajouter…", "Add…"));
+    let resp = ui.interact(r, crate::scope::id("wt_reminders_add"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t!("Ajouter…", "Add…"));
     let k = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.15);
     let p = ui.painter();
     p.circle_filled(c, 15.0 + 1.5 * k, crate::sidebar::lerp_color(theme::TEXT(), theme::TEXT_MUTED(), k));
@@ -604,7 +604,7 @@ fn timer_form(ctx: &egui::Context, anchor: Rect, tasks: &mut Tasks) {
     let now = Local::now();
     let mut close = false;
     let mut submit = false;
-    egui::Area::new(egui::Id::unique("wt_timer_form_area")).order(egui::Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(anchor.right_top() - vec2(0.0, 8.0)).show(
+    egui::Area::new(crate::scope::id("wt_timer_form_area")).order(egui::Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(anchor.right_top() - vec2(0.0, 8.0)).show(
         ctx,
         |ui| {
             egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)).corner_radius(CornerRadius::same(12)).show(ui, |ui| {
@@ -782,7 +782,7 @@ fn kanban(ui: &mut egui::Ui, tasks: &mut Tasks) {
                         });
                         ui.add_space(6.0);
                         if status == Status::Todo {
-                            let id = egui::Id::unique("wt_dash_new_task");
+                            let id = crate::scope::id("wt_dash_new_task");
                             let mut text: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
                             let edit =
                                 egui::TextEdit::singleline(&mut text).hint_text(t!("+ Ajouter une tâche (Entrée)", "+ Add a task (Enter)")).desired_width(f32::INFINITY).show(ui);
@@ -831,7 +831,7 @@ fn kanban(ui: &mut egui::Ui, tasks: &mut Tasks) {
         && let Some(t) = tasks.list.iter().find(|t| t.id == d.0)
     {
         let title = t.title.clone();
-        egui::Area::new(egui::Id::unique("wt_task_ghost")).order(egui::Order::Tooltip).fixed_pos(p + vec2(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
+        egui::Area::new(crate::scope::id("wt_task_ghost")).order(egui::Order::Tooltip).fixed_pos(p + vec2(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.label(RichText::new(title).strong());
             });
@@ -867,16 +867,16 @@ const SUMMARY_LINES: usize = 4;
 /// Double-clic : renommer ; clic droit : renommer, résumé, effacer.
 fn task_card(ui: &mut egui::Ui, task: &tasks::Task, alarm: Option<i64>, out: &mut CardEdits) {
     let (id, title, since, status) = (task.id, task.title.as_str(), task.since, task.status);
-    let edit_id = egui::Id::unique(("wt_task_edit", id));
+    let edit_id = crate::scope::id(("wt_task_edit", id));
     let editing: Option<String> = ui.ctx().data(|d| d.get_temp(edit_id));
-    let sum_id = egui::Id::unique(("wt_task_summary", id));
+    let sum_id = crate::scope::id(("wt_task_summary", id));
     let summary_edit: Option<String> = ui.ctx().data(|d| d.get_temp(sum_id));
     // Zone de la carte (glisser, double-clic, clic droit) enregistrée AVANT son contenu, à la place
     // qu'elle occupait à l'image précédente : les boutons et le résumé, dessinés ensuite, restent
     // au-dessus et cliquables. Pendant une saisie, la carte ne capte pas la souris.
-    let rect_id = egui::Id::unique(("wt_task_rect", id));
+    let rect_id = crate::scope::id(("wt_task_rect", id));
     let busy = editing.is_some() || summary_edit.is_some();
-    let card = if busy { None } else { ui.ctx().data(|d| d.get_temp::<Rect>(rect_id)).map(|r| ui.interact(r, egui::Id::unique(("wt_task_card", id)), Sense::click_and_drag())) };
+    let card = if busy { None } else { ui.ctx().data(|d| d.get_temp::<Rect>(rect_id)).map(|r| ui.interact(r, crate::scope::id(("wt_task_card", id)), Sense::click_and_drag())) };
     let frame = egui::Frame::new()
         .fill(theme::SURFACE_HI())
         .stroke(Stroke::new(1.0, theme::BORDER()))
@@ -1117,7 +1117,7 @@ fn greeting() -> &'static str {
 
 /// Panneau Tâches : Kanban, ou les archives quand l'onglet « Archives » (à côté du titre) est ouvert.
 fn tasks_panel(ui: &mut egui::Ui, tasks: &mut Tasks, doing: &str) {
-    let id = egui::Id::unique("wt_dash_archives_open");
+    let id = crate::scope::id("wt_dash_archives_open");
     let open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let n = tasks.archive.len();
     let mut toggle = false;
@@ -1238,7 +1238,7 @@ fn files_grid(ui: &mut egui::Ui, mail: &mut MailState, acc: &Account, list: &[(S
     for (k, (m, f)) in list.iter().take(n).enumerate() {
         let (c, r) = (k / per_col, k % per_col);
         let rect = Rect::from_min_size(area.min + vec2(c as f32 * (col_w + gap), r as f32 * FILE_ROW), vec2(col_w, FILE_ROW - 2.0));
-        let resp = ui.interact(rect, egui::Id::unique(("wt_dash_file", k)), Sense::click());
+        let resp = ui.interact(rect, crate::scope::id(("wt_dash_file", k)), Sense::click());
         let tip = if f.url.is_some() {
             t!("Ouvrir dans le navigateur (clic droit : voir le mail)", "Open in the browser (right-click: see the mail)")
         } else {
@@ -1338,7 +1338,7 @@ fn links_grid(ui: &mut egui::Ui, links: &mut crate::links::Links) {
     let mut swap = None;
     for k in 0..crate::links::COUNT {
         let r = Rect::from_min_size(origin + vec2((k % 3) as f32 * (side + GAP_T), (k / 3) as f32 * (side + GAP_T)), vec2(side, side));
-        let resp = ui.interact(r, egui::Id::unique(("wt_link_tile", k)), Sense::click_and_drag());
+        let resp = ui.interact(r, crate::scope::id(("wt_link_tile", k)), Sense::click_and_drag());
         let t = links.tiles[k].clone();
         let hover = resp.hovered();
         let p = ui.painter();
@@ -1351,7 +1351,7 @@ fn links_grid(ui: &mut egui::Ui, links: &mut crate::links::Links) {
                 edit = Some(k);
             }
         } else {
-            let lift = ui.ctx().animate_bool_with_time(egui::Id::unique(("wt_link_hover", k)), hover, 0.12);
+            let lift = ui.ctx().animate_bool_with_time(crate::scope::id(("wt_link_hover", k)), hover, 0.12);
             let rr = r.shrink(2.0 - 2.0 * lift);
             p.rect_filled(rr, CornerRadius::same(14), if hover { crate::theme::gray(0x2C) } else { theme::SURFACE_HI() });
             match t.image.as_ref().and_then(|f| logo_texture(ui.ctx(), links, f)) {
@@ -1435,7 +1435,7 @@ fn links_editor(ctx: &egui::Context, links: &mut crate::links::Links) {
         preview_tex = logo_texture(ctx, links, &f);
     }
     let Some(e) = links.edit.as_mut() else { return };
-    let resp = egui::Modal::new(egui::Id::unique("wt_link_editor")).show(ctx, |ui| {
+    let resp = egui::Modal::new(crate::scope::id("wt_link_editor")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.label(RichText::new(tf!("Case {}", "Slot {}", e.index + 1)).small().color(theme::TEXT_MUTED()));
         ui.label(RichText::new(t!("Lien", "Link")).font(theme::title_font(18.0)));

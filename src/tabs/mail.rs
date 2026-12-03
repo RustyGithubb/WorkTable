@@ -250,7 +250,7 @@ impl MailState {
                     self.set_open(acc, m);
                 }
             }
-            Event::Thread { open_id, mut messages } => {
+            Event::Thread { open_id, messages } => {
                 if let Some(first) = messages.first() {
                     self.thread_sizes.insert(first.summary.thread_id.clone(), messages.len());
                 }
@@ -259,30 +259,10 @@ impl MailState {
                 }
                 let opening = self.opening.as_deref() == Some(open_id.as_str());
                 let refresh = !opening && self.open.as_ref().is_some_and(|o| o.summary.id == open_id);
+                // Chaque fenêtre de l'onglet reçoit l'événement avec sa propre vue (voir `app.rs`,
+                // `broadcast`) : seule celle qui a demandé ce mail l'ouvre.
                 if opening || refresh {
-                    let pos = messages.iter().position(|m| m.summary.id == open_id).unwrap_or(messages.len().saturating_sub(1));
-                    if pos < messages.len() {
-                        if opening {
-                            // Autres messages non lus de la conversation : lus aussi.
-                            let unread: Vec<String> = messages.iter().filter(|x| x.summary.unread() && x.summary.id != open_id).map(|x| x.summary.id.clone()).collect();
-                            for id in unread {
-                                self.modify(acc, &id, &[], &[UNREAD]);
-                            }
-                            for x in messages.iter_mut() {
-                                x.summary.labels.retain(|l| l != UNREAD);
-                            }
-                        }
-                        let m = messages.remove(pos);
-                        self.thread = messages;
-                        if opening {
-                            self.thread_expanded.clear();
-                            self.set_open(acc, m);
-                        } else if let Some(o) = &mut self.open {
-                            o.summary.labels = m.summary.labels;
-                        }
-                    } else if opening {
-                        self.opening = None;
-                    }
+                    self.apply_thread(acc, &open_id, messages);
                 }
             }
             Event::ThreadSizes(list) => {
@@ -301,7 +281,8 @@ impl MailState {
                 acc.run(|s| Ok(Event::Labels(gmail::labels(s)?)));
             }
             Event::DraftSaved { local_id, result } => self.drafts.on_saved(local_id, &result, self.draft.as_mut()),
-            Event::Sent => {
+            // Seule la fenêtre qui envoyait (voir `broadcast` dans app.rs) referme sa rédaction.
+            Event::Sent if self.sending => {
                 let own = acc.session().map(|s| s.email.clone()).unwrap_or_default();
                 let now = chrono::Local::now().timestamp_millis();
                 for r in std::mem::take(&mut self.sending_to) {
@@ -323,6 +304,7 @@ impl MailState {
                 self.info(t!("Message envoyé", "Message sent").into());
                 self.poll(acc);
             }
+            Event::Sent => {}
             Event::Error(e) if e.contains("exists or conflicts") => {
                 // Nom déjà pris dans Gmail : la catégorie existe, on recharge la liste.
                 self.info(t!("Cette catégorie existe déjà dans Gmail", "This category already exists in Gmail").into());
@@ -426,6 +408,34 @@ impl MailState {
             self.folder = id.to_string();
             self.messages.clear();
             self.load_folder(acc);
+        }
+    }
+
+    /// Conversation reçue pour le mail ouvert (ou en cours d'ouverture) de la vue active.
+    fn apply_thread(&mut self, acc: &Account, open_id: &str, mut messages: Vec<FullMessage>) {
+        let opening = self.opening.as_deref() == Some(open_id);
+        let pos = messages.iter().position(|m| m.summary.id == open_id).unwrap_or(messages.len().saturating_sub(1));
+        if pos < messages.len() {
+            if opening {
+                // Autres messages non lus de la conversation : lus aussi.
+                let unread: Vec<String> = messages.iter().filter(|x| x.summary.unread() && x.summary.id != open_id).map(|x| x.summary.id.clone()).collect();
+                for id in unread {
+                    self.modify(acc, &id, &[], &[UNREAD]);
+                }
+                for x in messages.iter_mut() {
+                    x.summary.labels.retain(|l| l != UNREAD);
+                }
+            }
+            let m = messages.remove(pos);
+            self.thread = messages;
+            if opening {
+                self.thread_expanded.clear();
+                self.set_open(acc, m);
+            } else if let Some(o) = &mut self.open {
+                o.summary.labels = m.summary.labels;
+            }
+        } else if opening {
+            self.opening = None;
         }
     }
 
@@ -948,4 +958,106 @@ pub fn divert_spam(acc: &Account, list: &mut [Summary], senders: &[String]) -> V
         acc.run(move |s| Ok(Event::Modified { labels: gmail::modify(s, &id, &["SPAM".to_string()], &[INBOX.to_string()])?, id }));
     }
     diverted
+}
+
+/// Vue d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) : tout ce qui
+/// n'est pas une donnée reçue ou enregistrée. Dossier ou catégorie et sa liste de mails, mail et
+/// conversation ouverts, rédaction en cours, annuaire, édition des groupes, messages affichés.
+/// Restent communs : catégories, favoris, épinglés, brouillons enregistrés, carnet d'adresses,
+/// pièces jointes et images reçues.
+pub struct MailView {
+    folder: String,
+    messages: Vec<Summary>,
+    loading: bool,
+    open: Option<FullMessage>,
+    thread: Vec<FullMessage>,
+    thread_expanded: HashSet<String>,
+    opening: Option<String>,
+    sent_thread: Option<String>,
+    jump: Option<DocTarget>,
+    flash: Option<(DocTarget, Instant)>,
+    draft: Option<Draft>,
+    editor: composer::Editor,
+    sending: bool,
+    sending_to: Vec<String>,
+    new_category: Option<String>,
+    notice: Option<Notice>,
+    directory: bool,
+    dir_query: String,
+    dir_selected: Option<String>,
+    dir_mails: Option<(String, Vec<Summary>)>,
+    dir_loading: Option<String>,
+    group_edits: Vec<groups::GroupEdit>,
+    new_group: Option<String>,
+    groups_open: bool,
+    toggle_groups: bool,
+}
+
+impl MailState {
+    /// Vue d'une nouvelle fenêtre : même dossier et même liste que la fenêtre principale, aucun
+    /// mail ouvert ni rédaction en cours.
+    pub fn new_view(&self) -> MailView {
+        MailView {
+            folder: self.folder.clone(),
+            messages: self.messages.clone(),
+            loading: false,
+            open: None,
+            thread: Vec::new(),
+            thread_expanded: HashSet::new(),
+            opening: None,
+            sent_thread: None,
+            jump: None,
+            flash: None,
+            draft: None,
+            editor: composer::Editor::default(),
+            sending: false,
+            sending_to: Vec::new(),
+            new_category: None,
+            notice: None,
+            directory: false,
+            dir_query: String::new(),
+            dir_selected: None,
+            dir_mails: None,
+            dir_loading: None,
+            group_edits: Vec::new(),
+            new_group: None,
+            groups_open: self.groups_open,
+            toggle_groups: false,
+        }
+    }
+
+    /// Enregistrement automatique du brouillon de la vue active : appelé pour chaque fenêtre
+    /// détachée de l'onglet (la fenêtre principale le fait dans `tick`).
+    pub fn track_draft(&mut self, acc: &Account) {
+        let from = acc.session().map(|s| s.email.clone()).unwrap_or_default();
+        self.drafts.track(acc, &from, self.draft.as_ref());
+    }
+
+    pub fn swap_view(&mut self, v: &mut MailView) {
+        std::mem::swap(&mut self.folder, &mut v.folder);
+        std::mem::swap(&mut self.messages, &mut v.messages);
+        std::mem::swap(&mut self.loading, &mut v.loading);
+        std::mem::swap(&mut self.open, &mut v.open);
+        std::mem::swap(&mut self.thread, &mut v.thread);
+        std::mem::swap(&mut self.thread_expanded, &mut v.thread_expanded);
+        std::mem::swap(&mut self.opening, &mut v.opening);
+        std::mem::swap(&mut self.sent_thread, &mut v.sent_thread);
+        std::mem::swap(&mut self.jump, &mut v.jump);
+        std::mem::swap(&mut self.flash, &mut v.flash);
+        std::mem::swap(&mut self.draft, &mut v.draft);
+        std::mem::swap(&mut self.editor, &mut v.editor);
+        std::mem::swap(&mut self.sending, &mut v.sending);
+        std::mem::swap(&mut self.sending_to, &mut v.sending_to);
+        std::mem::swap(&mut self.new_category, &mut v.new_category);
+        std::mem::swap(&mut self.notice, &mut v.notice);
+        std::mem::swap(&mut self.directory, &mut v.directory);
+        std::mem::swap(&mut self.dir_query, &mut v.dir_query);
+        std::mem::swap(&mut self.dir_selected, &mut v.dir_selected);
+        std::mem::swap(&mut self.dir_mails, &mut v.dir_mails);
+        std::mem::swap(&mut self.dir_loading, &mut v.dir_loading);
+        std::mem::swap(&mut self.group_edits, &mut v.group_edits);
+        std::mem::swap(&mut self.new_group, &mut v.new_group);
+        std::mem::swap(&mut self.groups_open, &mut v.groups_open);
+        std::mem::swap(&mut self.toggle_groups, &mut v.toggle_groups);
+    }
 }

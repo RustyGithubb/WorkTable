@@ -56,7 +56,7 @@ pub fn clock(ctx: &egui::Context, window: egui::Rect, hidden: bool) -> bool {
     let center_y = window.top() + CONTENT_TOP + over + gap + 2.0 + HEADER_TITLE_H / 2.0;
     let full = ctx.fonts_mut(|f| f.layout_no_wrap(text.clone(), theme::title_font(32.0), theme::TEXT())).size();
     let zone = egui::Rect::from_min_size(egui::pos2(window.right() - CONTENT_RIGHT - full.x, center_y - full.y / 2.0), full);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("wt_clock_zone"), zone));
+    ctx.data_mut(|d| d.insert_temp(crate::scope::id("wt_clock_zone"), zone));
 
     // Ressort : 1 = affichée, 0 = masquée, avec dépassement (élastique).
     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 1.0 / 30.0);
@@ -103,7 +103,7 @@ pub fn clock(ctx: &egui::Context, window: egui::Rect, hidden: bool) -> bool {
     drop(guard);
 
     let mut clicked = false;
-    egui::Area::new(egui::Id::unique("wt_clock")).order(egui::Order::Middle).fixed_pos(zone.min).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_clock")).order(egui::Order::Middle).fixed_pos(zone.min).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(full, if armed { egui::Sense::click() } else { egui::Sense::hover() });
         let tip = if hidden { t!("Afficher l'heure", "Show the clock") } else { t!("Masquer l'heure", "Hide the clock") };
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
@@ -134,7 +134,7 @@ pub fn do_not_disturb(ctx: &egui::Context, window: egui::Rect, on: bool) -> Opti
     const W: f32 = 58.0;
     const H: f32 = 30.0;
     // À gauche de la zone de l'heure (même ligne), qu'elle soit affichée ou masquée.
-    let clock = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("wt_clock_zone")));
+    let clock = ctx.data(|d| d.get_temp::<egui::Rect>(crate::scope::id("wt_clock_zone")));
     let (right, cy) = match clock {
         Some(z) => (z.left() - 18.0, z.center().y),
         None => (window.right() - CONTENT_RIGHT - 110.0, window.top() + CONTENT_TOP + 40.0),
@@ -144,7 +144,7 @@ pub fn do_not_disturb(ctx: &egui::Context, window: egui::Rect, on: bool) -> Opti
     // le bord arrière suit avec un léger retard, si bien que la pastille s'étire en chemin puis
     // se reforme en goutte à l'arrivée.
     const DURATION: f64 = 0.55;
-    let id = egui::Id::unique("wt_dnd_knob");
+    let id = crate::scope::id("wt_dnd_knob");
     let now = ctx.input(|i| i.time);
     let target = if on { 1.0 } else { 0.0 };
     // (départ, arrivée, début de l'animation)
@@ -166,7 +166,7 @@ pub fn do_not_disturb(ctx: &egui::Context, window: egui::Rect, on: bool) -> Opti
     let x = (lead + trail) / 2.0;
 
     let mut clicked = None;
-    egui::Area::new(egui::Id::unique("wt_dnd")).order(egui::Order::Middle).fixed_pos(rect.min).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_dnd")).order(egui::Order::Middle).fixed_pos(rect.min).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(rect.size(), egui::Sense::click());
         let tip = if on {
             t!("Ne pas déranger : activé (clic : réactiver les notifications)", "Do not disturb: on (click: turn notifications back on)")
@@ -267,7 +267,7 @@ fn raccoon(p: &egui::Painter, c: egui::Pos2, s: f32, color: egui::Color32, bg: e
 /// Vague de retour visuel (bascule « Ne pas déranger ») : origine et heure de départ.
 pub fn start_wave(ctx: &egui::Context, origin: egui::Pos2) {
     let now = ctx.input(|i| i.time);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("wt_dnd_wave"), (origin, now)));
+    ctx.data_mut(|d| d.insert_temp(crate::scope::id("wt_dnd_wave"), (origin, now)));
 }
 
 /// Décalage d'un panneau (de rectangle `r`) pendant la vague : il vibre quand le front de
@@ -275,7 +275,7 @@ pub fn start_wave(ctx: &egui::Context, origin: egui::Pos2) {
 pub fn wave_offset(ctx: &egui::Context, r: egui::Rect) -> egui::Vec2 {
     const SPEED: f32 = 1800.0; // px/s
     const DURATION: f32 = 0.55;
-    let Some((origin, start)) = ctx.data(|d| d.get_temp::<(egui::Pos2, f64)>(egui::Id::unique("wt_dnd_wave"))) else { return egui::Vec2::ZERO };
+    let Some((origin, start)) = ctx.data(|d| d.get_temp::<(egui::Pos2, f64)>(crate::scope::id("wt_dnd_wave"))) else { return egui::Vec2::ZERO };
     let elapsed = (ctx.input(|i| i.time) - start) as f32;
     let reach = r.distance_to_pos(origin) / SPEED;
     let t = elapsed - reach;
@@ -432,7 +432,7 @@ pub fn alarm_icon(p: &egui::Painter, c: egui::Pos2, size: f32, color: egui::Colo
 /// Avancement (0..1, avec rebond élastique) de l'ouverture d'une colonne : même animation que
 /// les blocs Groupes / Personnes de Google Chat.
 pub fn reveal(ctx: &egui::Context, salt: &str, open: bool) -> f32 {
-    ctx.animate_bool_with_time_and_easing(egui::Id::unique(salt), open, 0.28, |t| crate::prefs::Curve::Elastic.apply(t))
+    ctx.animate_bool_with_time_and_easing(crate::scope::id(salt), open, 0.28, |t| crate::prefs::Curve::Elastic.apply(t))
 }
 
 /// Largeur d'une colonne qui s'anime (0 quand elle est presque fermée).
@@ -464,7 +464,7 @@ pub fn field(ui: &mut egui::Ui, label: &str, label_w: f32, edit: egui::TextEdit)
 /// Champ protégé (adresses) : lecture seule tant qu'on n'a pas cliqué sur « Éditer » ;
 /// « Valider » (ou Entrée) garde la saisie et renvoie `true`, « Annuler » remet l'ancienne valeur.
 pub fn locked_field(ui: &mut egui::Ui, salt: &str, label: &str, label_w: f32, value: &mut String, hint: &str) -> bool {
-    let id = egui::Id::unique(("locked_field", salt));
+    let id = crate::scope::id(("locked_field", salt));
     let backup: Option<String> = ui.ctx().data(|d| d.get_temp(id));
     let mut validated = false;
     ui.horizontal(|ui| {

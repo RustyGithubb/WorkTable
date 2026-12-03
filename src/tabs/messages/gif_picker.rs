@@ -183,7 +183,7 @@ pub fn show(ui: &egui::Ui, chat: &mut ChatState) -> Vec<Want> {
         }
     }
     let pos = Pos2::new(p.anchor.x - W + 40.0, p.anchor.y - H - 8.0);
-    let area = egui::Area::new(egui::Id::unique("wt_gif_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(&ctx, |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_gif_picker")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(&ctx, |ui| {
         egui::Frame::new()
             .fill(theme::SURFACE())
             .stroke(Stroke::new(1.0, theme::BORDER()))

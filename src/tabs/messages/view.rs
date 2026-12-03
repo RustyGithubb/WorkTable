@@ -222,10 +222,10 @@ pub fn show(ui: &mut egui::Ui, chat: &mut ChatState, acc: &mut Account, prefs: &
             Action::SaveEdit => chat.save_edit(acc),
             Action::CancelEdit => chat.editing = None,
             Action::AskDelete(n) => ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::unique("wt_chat_confirm"), n);
+                d.insert_temp(crate::scope::id("wt_chat_confirm"), n);
             }),
             Action::Delete(m) => {
-                ui.ctx().data_mut(|d| d.insert_temp::<Option<String>>(egui::Id::unique("wt_chat_confirm"), None));
+                ui.ctx().data_mut(|d| d.insert_temp::<Option<String>>(crate::scope::id("wt_chat_confirm"), None));
                 chat.delete(acc, &m);
             }
             Action::OpenAttachment(a) => chat.open_attachment(acc, &a),
@@ -326,7 +326,7 @@ fn react_picker(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<Actio
     let recent = chat.recent_emojis.clone();
     let (mut q, mut g) = (std::mem::take(&mut chat.emoji_query), chat.emoji_group);
     let mut picked = None;
-    let area = egui::Area::new(egui::Id::unique("wt_chat_react_picker")).order(egui::Order::Foreground).fixed_pos(pos + vec2(-300.0, 4.0)).constrain(true).show(ui.ctx(), |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_chat_react_picker")).order(egui::Order::Foreground).fixed_pos(pos + vec2(-300.0, 4.0)).constrain(true).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.label(RichText::new(t!("RÉAGIR", "REACT")).small().strong().color(theme::TEXT_MUTED()));
             picked = emoji::picker(ui, &mut q, &mut g, &recent);
@@ -512,7 +512,7 @@ fn groups_block(ui: &mut egui::Ui, chat: &mut ChatState, prefs: &Prefs, actions:
             // Étiquette qui suit le pointeur.
             if let (Some(p), Some(sp)) = (pos, chat.space(&d.0)) {
                 let title = chat.title(sp);
-                egui::Area::new(egui::Id::unique("wt_chat_drag_ghost")).order(egui::Order::Tooltip).fixed_pos(p + vec2(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
+                egui::Area::new(crate::scope::id("wt_chat_drag_ghost")).order(egui::Order::Tooltip).fixed_pos(p + vec2(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.label(RichText::new(format!("↕ {title}")).strong());
                     });
@@ -742,7 +742,7 @@ fn people_block(ui: &mut egui::Ui, chat: &mut ChatState, prefs: &Prefs, book: &C
 
 /// En-tête de catégorie repliable ; renvoie `true` si elle est dépliée.
 fn section_header(ui: &mut egui::Ui, chat: &ChatState, key: &str, title: &str, list: &[Space]) -> bool {
-    let open_id = egui::Id::unique(("wt_chat_section", key));
+    let open_id = crate::scope::id(("wt_chat_section", key));
     let open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(true);
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1181,7 +1181,7 @@ fn center(ui: &mut egui::Ui, chat: &mut ChatState, acc: &Account, prefs: &Prefs,
     ui.separator();
 
     // Compositeur en bas (hauteur de l'image précédente), messages au-dessus.
-    let comp_id = egui::Id::unique("wt_chat_composer_h");
+    let comp_id = crate::scope::id("wt_chat_composer_h");
     let comp_h: f32 = ui.ctx().data(|d| d.get_temp(comp_id)).unwrap_or(110.0);
     let list_h = (ui.available_height() - comp_h - 8.0).max(120.0);
     let scroll_bottom = std::mem::take(&mut chat.scroll_bottom);
@@ -1191,7 +1191,7 @@ fn center(ui: &mut egui::Ui, chat: &mut ChatState, acc: &Account, prefs: &Prefs,
     // Hauteur de chaque message déjà affiché : ceux hors de la zone visible ne sont pas dessinés,
     // seule leur place est réservée (dessinés à nouveau dès qu'ils réapparaissent).
     let heights: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, f32>>> = ui.ctx().data_mut(|d| {
-        d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, f32>>>>(egui::Id::unique(("wt_chat_heights", &space.name))).clone()
+        d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, f32>>>>(crate::scope::id(("wt_chat_heights", &space.name))).clone()
     });
     egui::ScrollArea::vertical().id_salt(("chat_msgs", &space.name)).max_height(list_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
         ui.set_min_height(list_h);
@@ -1367,7 +1367,7 @@ fn message(ui: &mut egui::Ui, chat: &ChatState, m: &ChatMessage, compact: bool, 
     let name = chat.name_of(&m.sender);
     let mine = chat.me.as_deref() == Some(m.sender.as_str());
     let editing = chat.editing.as_ref().filter(|(n, _)| *n == m.name).map(|(_, t)| t.clone());
-    let confirm: Option<String> = ui.ctx().data(|d| d.get_temp::<Option<String>>(egui::Id::unique("wt_chat_confirm"))).flatten();
+    let confirm: Option<String> = ui.ctx().data(|d| d.get_temp::<Option<String>>(crate::scope::id("wt_chat_confirm"))).flatten();
     let sending = m.name.starts_with("local/");
     let failed = m.name.starts_with("failed/");
     if sending {
@@ -1807,7 +1807,7 @@ fn file_chip(ui: &mut egui::Ui, a: &ChatAttachment, actions: &mut Vec<Action>) {
 
 fn composer(ui: &mut egui::Ui, chat: &mut ChatState, space: &Space, title: &str, in_thread: bool, actions: &mut Vec<Action>) {
     let key = draft_key(&space.name, if in_thread { chat.thread.as_deref() } else { None });
-    let id = egui::Id::unique(("wt_chat_input", &key));
+    let id = crate::scope::id(("wt_chat_input", &key));
     if !in_thread && !chat.files.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for (i, f) in chat.files.iter().enumerate() {
@@ -1949,7 +1949,7 @@ fn composer(ui: &mut egui::Ui, chat: &mut ChatState, space: &Space, title: &str,
         let recent = chat.recent_emojis.clone();
         let (mut q, mut g) = (std::mem::take(&mut chat.emoji_query), chat.emoji_group);
         let mut picked = None;
-        let area = egui::Area::new(egui::Id::unique(("wt_chat_emoji_picker", &k)))
+        let area = egui::Area::new(crate::scope::id(("wt_chat_emoji_picker", &k)))
             .order(egui::Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
             .fixed_pos(pos - vec2(0.0, 6.0))
@@ -2070,7 +2070,7 @@ fn thread_panel(ui: &mut egui::Ui, chat: &mut ChatState, actions: &mut Vec<Actio
     });
     ui.separator();
     let msgs: Vec<ChatMessage> = chat.msgs.get(&space.name).map(|l| l.iter().filter(|m| m.thread == thread).cloned().collect()).unwrap_or_default();
-    let comp_id = egui::Id::unique("wt_chat_thread_composer_h");
+    let comp_id = crate::scope::id("wt_chat_thread_composer_h");
     let comp_h: f32 = ui.ctx().data(|d| d.get_temp(comp_id)).unwrap_or(110.0);
     let list_h = (ui.available_height() - comp_h - 8.0).max(100.0);
     egui::ScrollArea::vertical().id_salt(("chat_thread", &thread)).max_height(list_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
@@ -2156,7 +2156,7 @@ fn toast(ui: &mut egui::Ui, chat: &mut ChatState) {
         chat.notice = None;
         return;
     }
-    egui::Area::new(egui::Id::unique("wt_chat_toast")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("wt_chat_toast")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
         egui::Frame::new()
             .fill(if error { Color32::from_rgb(0x5A, 0x22, 0x22) } else { theme::SURFACE_HI() })
             .corner_radius(CornerRadius::same(10))

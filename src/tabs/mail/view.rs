@@ -238,12 +238,12 @@ fn drafts_bar(ui: &egui::Ui, mail: &MailState, actions: &mut Vec<Action>) {
     let count = parked.len().min(SHOWN) as f32;
     let width = count * (CHIP_W + 8.0) + if extra > 0 { 60.0 } else { 0.0 };
     let pos = egui::pos2(area.right() - width - 4.0, area.bottom() - 44.0);
-    egui::Area::new(egui::Id::unique("wt_mail_drafts_bar")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+    egui::Area::new(crate::scope::id("wt_mail_drafts_bar")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             if extra > 0 {
                 let r = ui.add(egui::Button::new(RichText::new(tf!("+{extra}", "+{extra}")).strong()).min_size(vec2(52.0, 36.0)).corner_radius(CornerRadius::same(10)));
-                let popup_id = egui::Id::unique("wt_mail_drafts_more");
+                let popup_id = crate::scope::id("wt_mail_drafts_more");
                 if r.clicked() {
                     egui::Popup::toggle_id(ctx, popup_id);
                 }
@@ -426,7 +426,7 @@ fn sidebar(ui: &mut egui::Ui, mail: &mut MailState, cats_open: bool, toggle_cats
 /// Renvoie `Some(true)` pour valider (Entrée ou ✓), `Some(false)` pour annuler (Échap ou ✕).
 /// Le focus n'est donné qu'à l'ouverture : le reprendre à chaque image empêchait Entrée de valider.
 fn name_input(ui: &mut egui::Ui, salt: &str, text: &mut String, hint: &str) -> Option<bool> {
-    let id = egui::Id::unique(("name_input", salt));
+    let id = crate::scope::id(("name_input", salt));
     let mut out = None;
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 58.0).max(60.0);
@@ -1306,11 +1306,11 @@ const READ_WIDTH: f32 = 760.0;
 
 /// Zoom du texte des mails (Ctrl + molette), mémorisé entre deux lancements.
 fn body_zoom(ctx: &egui::Context) -> f32 {
-    ctx.data_mut(|d| *d.get_persisted_mut_or(egui::Id::unique("mail_body_zoom"), 1.0f32))
+    ctx.data_mut(|d| *d.get_persisted_mut_or(crate::scope::id("mail_body_zoom"), 1.0f32))
 }
 
 fn set_body_zoom(ctx: &egui::Context, z: f32) {
-    ctx.data_mut(|d| d.insert_persisted(egui::Id::unique("mail_body_zoom"), z.clamp(0.7, 2.0)));
+    ctx.data_mut(|d| d.insert_persisted(crate::scope::id("mail_body_zoom"), z.clamp(0.7, 2.0)));
 }
 
 /// Corps d'un mail : paragraphes, images (côte à côte quand elles partagent une ligne),
@@ -1326,7 +1326,7 @@ fn render_body(
 ) {
     let ctx = ui.ctx().clone();
     let base = BODY_SIZE * body_zoom(&ctx);
-    let fold_id = egui::Id::unique(("mail_fold", owner));
+    let fold_id = crate::scope::id(("mail_fold", owner));
     let mut history_shown = ctx.data(|d| d.get_temp::<bool>(fold_id)).unwrap_or(false);
     let fold_at = blocks.iter().position(|b| matches!(b, BodyBlock::Fold));
     // Un lien de téléchargement dans l'historique : on le déplie pour pouvoir y aller.
@@ -1870,7 +1870,7 @@ fn preview_modal(ui: &mut egui::Ui, mail: &mut MailState, actions: &mut Vec<Acti
     let max = vec2(screen.width() * 0.8, screen.height() * 0.8);
     let texture = attachments::texture_for(&ctx, &mut p.content, &p.att.key());
 
-    let resp = egui::Modal::new(egui::Id::unique("attachment_preview"))
+    let resp = egui::Modal::new(crate::scope::id("attachment_preview"))
         .backdrop_color(Color32::from_black_alpha(190))
         .frame(egui::Frame::new().fill(theme::SURFACE()).stroke(Stroke::new(1.0, theme::BORDER())).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(16)))
         .show(&ctx, |ui| {
@@ -1937,7 +1937,7 @@ fn toast(ui: &mut egui::Ui, mail: &mut MailState) {
     }
     ui.ctx().request_repaint_after(Duration::from_millis(250));
     let screen = ui.ctx().content_rect();
-    egui::Area::new(egui::Id::unique("mail_toast")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("mail_toast")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
         ui.set_max_width((screen.width() * 0.4).max(260.0));
         egui::Frame::new()
             .fill(if n.error { theme::TEXT() } else { theme::SURFACE_HI() })

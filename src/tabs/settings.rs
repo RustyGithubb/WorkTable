@@ -55,7 +55,7 @@ impl SettingsPanel {
         // Polices…) s'ouvrent au-dessus du panneau, pas dessous.
         let (k, mut close) = self.bg.show_in(ctx, "settings_backdrop", egui::Order::Foreground);
         // Liste ouverte ou raccourci en cours de saisie : Échap et le clic à côté sont pour eux.
-        let busy = egui::Popup::is_any_open(ctx) || ctx.data(|d| d.get_temp::<Option<usize>>(egui::Id::unique("wt_hotkey_recording"))).flatten().is_some();
+        let busy = egui::Popup::is_any_open(ctx) || ctx.data(|d| d.get_temp::<Option<usize>>(crate::scope::id("wt_hotkey_recording"))).flatten().is_some();
         if busy {
             close = false;
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -67,7 +67,7 @@ impl SettingsPanel {
         // bas, 16 % de la hauteur). Même haut que la recherche Ctrl+Espace.
         let w = screen.width() * (1.0 - 2.0 * 0.16);
         let top = screen.top() + screen.height() * 0.16 - (1.0 - k) * 12.0;
-        egui::Area::new(egui::Id::unique("settings_box")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
+        egui::Area::new(crate::scope::id("settings_box")).order(egui::Order::Foreground).fixed_pos(egui::pos2(screen.center().x - w / 2.0, top)).show(ctx, |ui| {
             ui.multiply_opacity(k);
             overlay_frame().show(ui, |ui| {
                 ui.set_width(w - 28.0);
@@ -106,14 +106,14 @@ impl SettingsPanel {
                 });
             });
         });
-        let backdrop = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("settings_backdrop"));
+        let backdrop = egui::LayerId::new(egui::Order::Foreground, crate::scope::id("settings_backdrop"));
         // À l'ouverture, le fond passe devant les pilules (même niveau) ; ensuite les listes
         // déroulantes ouvertes plus tard restent devant lui.
         if std::mem::take(&mut self.raise) {
             ctx.move_to_top(backdrop);
         }
         // La boîte reste juste au-dessus de son fond, même après un clic sur le fond.
-        ctx.set_sublayer(backdrop, egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("settings_box")));
+        ctx.set_sublayer(backdrop, egui::LayerId::new(egui::Order::Foreground, crate::scope::id("settings_box")));
         if close {
             self.close();
         }
@@ -224,7 +224,7 @@ fn background_card(ui: &mut egui::Ui, prefs: &mut Prefs) {
         );
         ui.add_space(8.0);
         // Raccourci en cours de saisie : 0 = ouvrir / cacher, 1 = quitter.
-        let id = egui::Id::unique("wt_hotkey_recording");
+        let id = crate::scope::id("wt_hotkey_recording");
         let mut recording: Option<usize> = ui.data(|d| d.get_temp(id)).flatten();
         let mut quit = prefs.quit_key();
         hotkey_row(
@@ -651,7 +651,7 @@ fn data_card(ui: &mut egui::Ui) {
             Mode::Forced => t!("Dossier choisi par la variable WORKTABLE_DATA.", "Folder set by the WORKTABLE_DATA variable."),
         };
         ui.label(RichText::new(mode).small().color(theme::TEXT_FAINT()));
-        if let Some(n) = ui.ctx().data(|d| d.get_temp::<usize>(egui::Id::unique("wt_import_result"))) {
+        if let Some(n) = ui.ctx().data(|d| d.get_temp::<usize>(crate::scope::id("wt_import_result"))) {
             ui.label(
                 RichText::new(tf!("{n} fichier(s) importé(s) — redémarrez l'app pour les prendre en compte.", "{n} file(s) imported — restart the app to use them."))
                     .small()
@@ -672,7 +672,7 @@ fn data_card(ui: &mut egui::Ui) {
                 && let Some(dir) = rfd::FileDialog::new().set_title(t!("Dossier « data » à importer", "“data” folder to import")).pick_folder()
             {
                 let n = paths::import_from(&dir);
-                let id = egui::Id::unique("wt_import_result");
+                let id = crate::scope::id("wt_import_result");
                 ui.ctx().data_mut(|d| d.insert_temp(id, n));
             }
             if ui.button(t!("Ouvrir le dossier", "Open folder")).clicked() {

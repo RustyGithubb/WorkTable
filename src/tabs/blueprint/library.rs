@@ -75,7 +75,7 @@ pub fn show(ctx: &egui::Context, lib: &mut Library) -> Out {
     lib.cursor = lib.cursor.min(visible.len().saturating_sub(1));
     let mut pick = if enter { visible.get(lib.cursor).map(|d| d.key) } else { None };
 
-    let area = egui::Area::new(egui::Id::unique("wt_bp_library")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
+    let area = egui::Area::new(crate::scope::id("wt_bp_library")).order(egui::Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
         egui::Frame::new()
             .fill(FILL)
             .stroke(Stroke::new(1.0, LINE))

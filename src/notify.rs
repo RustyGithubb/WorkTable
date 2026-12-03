@@ -464,7 +464,7 @@ const ACH_TITLE: &str = "WorkTable — notification";
 /// Windows 11 dessine un liseré clair et arrondit les coins des fenêtres sans cadre :
 /// on retire l'un et l'autre (renvoie `false` tant que la fenêtre n'existe pas encore).
 #[cfg(windows)]
-fn strip_border(title: &str) -> bool {
+pub(crate) fn strip_border(title: &str) -> bool {
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
@@ -484,7 +484,7 @@ fn strip_border(title: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn strip_border(_title: &str) -> bool {
+pub(crate) fn strip_border(_title: &str) -> bool {
     true
 }
 
@@ -562,7 +562,7 @@ fn no_activate(_title: &str) {}
 
 /// Découpe la fenêtre du bandeau en capsule (rectangle aux bouts arrondis), en pixels.
 #[cfg(windows)]
-fn shape_window(title: &str, [x0, y0, x1, y1]: [i32; 4], round: i32) -> bool {
+pub(crate) fn shape_window(title: &str, [x0, y0, x1, y1]: [i32; 4], round: i32) -> bool {
     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
@@ -584,7 +584,7 @@ fn shape_window(title: &str, [x0, y0, x1, y1]: [i32; 4], round: i32) -> bool {
 /// Fond Windows de la fenêtre du bandeau (sous l'image affichée par DirectX) rempli de noir
 /// transparent : sans cela il apparaît en blanc autour de la capsule.
 #[cfg(windows)]
-fn clear_backdrop(title: &str) {
+pub(crate) fn clear_backdrop(title: &str) {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetDC, GetStockObject, ReleaseDC};
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetClientRect};
@@ -609,10 +609,10 @@ fn clear_backdrop(title: &str) {
 }
 
 #[cfg(not(windows))]
-fn clear_backdrop(_title: &str) {}
+pub(crate) fn clear_backdrop(_title: &str) {}
 
 #[cfg(not(windows))]
-fn shape_window(_title: &str, _shape: [i32; 4], _round: i32) -> bool {
+pub(crate) fn shape_window(_title: &str, _shape: [i32; 4], _round: i32) -> bool {
     true
 }
 

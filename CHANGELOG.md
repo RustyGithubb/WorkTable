@@ -5,6 +5,17 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.0
+
+### Ajouté
+- Onglets détachables : Calendrier, Mail, Messages, Notes, Drive, Plannings et Blueprint peuvent s'ouvrir dans leur propre fenêtre, avec le bouton de la barre de titre.
+- Maintenir le clic sur l'icône d'un onglet dans la pilule puis la tirer hors de la barre ouvre cet onglet dans une fenêtre : une copie de l'icône se construit sur un disque blanc à mesure qu'on s'éloigne (visible même hors de WorkTable). Relâchée assez loin, la fenêtre s'ouvre sous la souris.
+- Plusieurs fenêtres du même onglet sont possibles, chacune avec sa propre navigation, sa vue, ses volets et ses brouillons.
+- Épingle « Toujours au premier plan » ; position et taille de chaque fenêtre mémorisées sur ce PC, et fenêtres rouvertes au lancement.
+- Fermer la dernière fenêtre d'un onglet le ramène dans WorkTable. À sa place, un message propose « Ramener ici », « Afficher la fenêtre » ou « Ouvrir une autre fenêtre ».
+- Ctrl + Espace fonctionne dans toutes les fenêtres.
+- Masquer WorkTable (✕ ou Ctrl + Maj + Espace) masque aussi les fenêtres détachées, qui reviennent à leur place à l'affichage.
+
 ## 0.6.1
 
 ### Ajouté

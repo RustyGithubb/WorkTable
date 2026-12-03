@@ -1264,7 +1264,7 @@ fn toast(ui: &mut egui::Ui, st: &mut DriveState) {
         st.notice = None;
         return;
     }
-    egui::Area::new(egui::Id::unique("wt_drive_toast")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
+    egui::Area::new(crate::scope::id("wt_drive_toast")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ui.ctx(), |ui| {
         egui::Frame::new()
             .fill(if error { Color32::from_rgb(0x5A, 0x22, 0x22) } else { theme::SURFACE_HI() })
             .corner_radius(CornerRadius::same(10))
@@ -1275,6 +1275,47 @@ fn toast(ui: &mut egui::Ui, st: &mut DriveState) {
             });
     });
     ui.ctx().request_repaint_after(Duration::from_millis(300));
+}
+
+/// Navigation d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) :
+/// dossier courant, historique, sélection, recherche et présentation. Listes de fichiers
+/// (cache par dossier), favoris et vignettes restent communs.
+pub struct FilesView {
+    source: Option<Source>,
+    drag: Option<usize>,
+    back: Vec<Source>,
+    selected: Option<DriveFile>,
+    detail_last: Option<DriveFile>,
+    query: String,
+    by_date: bool,
+    grid: bool,
+}
+
+impl DriveState {
+    /// Vue d'une nouvelle fenêtre : même dossier que la fenêtre principale.
+    pub fn new_view(&self) -> FilesView {
+        FilesView {
+            source: self.source.clone(),
+            drag: None,
+            back: self.back.clone(),
+            selected: None,
+            detail_last: None,
+            query: String::new(),
+            by_date: self.by_date,
+            grid: self.grid,
+        }
+    }
+
+    pub fn swap_view(&mut self, v: &mut FilesView) {
+        std::mem::swap(&mut self.drag, &mut v.drag);
+        std::mem::swap(&mut self.source, &mut v.source);
+        std::mem::swap(&mut self.back, &mut v.back);
+        std::mem::swap(&mut self.selected, &mut v.selected);
+        std::mem::swap(&mut self.detail_last, &mut v.detail_last);
+        std::mem::swap(&mut self.query, &mut v.query);
+        std::mem::swap(&mut self.by_date, &mut v.by_date);
+        std::mem::swap(&mut self.grid, &mut v.grid);
+    }
 }
 
 #[cfg(test)]

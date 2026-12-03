@@ -32,6 +32,9 @@ pub struct PeekItem {
 pub enum Nav {
     Tab(Tab),
     Go(Box<Target>),
+    /// Icône d'onglet tirée hors de la barre : nouvelle fenêtre de cet onglet, là où la souris a
+    /// été relâchée (position dans la fenêtre principale).
+    Detach(Tab, Pos2),
 }
 
 #[derive(Default)]
@@ -68,6 +71,7 @@ pub fn show(ctx: &egui::Context, window: Rect, current: Tab, badges: &[(Tab, usi
     let pos = Pos2::new(window.left() + SCREEN_MARGIN, y);
 
     let mut clicked = None;
+    let mut detach = None;
     let mut hovered: Option<(Tab, Rect)> = None;
 
     egui::Area::new(egui::Id::unique("worktable_sidebar")).order(Order::Foreground).fixed_pos(pos).show(ctx, |ui| {
@@ -98,6 +102,10 @@ pub fn show(ctx: &egui::Context, window: Rect, current: Tab, badges: &[(Tab, usi
             let peek_open = PEEK.lock().unwrap().as_ref().and_then(|p| p.open.map(|o| o.0));
             for tab in Tab::ALL {
                 let r = nav_button(ui, tab, tab == current, &mut hl, peek_open != Some(tab));
+                // Clic maintenu et glissé hors de la barre : l'onglet s'ouvre dans une nouvelle fenêtre.
+                if let Some(at) = tear_off(ui, tab, &r) {
+                    detach = Some((tab, at));
+                }
                 if r.clicked() {
                     clicked = Some(tab);
                 }
@@ -120,6 +128,7 @@ pub fn show(ctx: &egui::Context, window: Rect, current: Tab, badges: &[(Tab, usi
     match (go, clicked) {
         (Some(t), _) => Some(Nav::Go(Box::new(t))),
         (None, Some(t)) => Some(Nav::Tab(t)),
+        _ if detach.is_some() => detach.map(|(t, at)| Nav::Detach(t, at)),
         _ => None,
     }
 }
@@ -491,8 +500,106 @@ fn update_dot(p: &Painter, rect: Rect) {
     p.circle(rect.right_top() + vec2(-5.0, 5.0), 5.0, theme::TODAY(), Stroke::new(1.5, theme::SIDEBAR_BG()));
 }
 
+// --- Onglet tiré hors de la barre : nouvelle fenêtre ------------------------------
+
+/// Distance (px) à partir de laquelle l'icône tirée est « détachée » : relâchée au-delà, l'onglet
+/// s'ouvre dans une nouvelle fenêtre.
+const TEAR_DIST: f32 = 110.0;
+
+/// Clic maintenu et glissé sur l'icône d'un onglet : une copie de l'icône s'extrait de l'originale
+/// et se construit à mesure qu'on s'éloigne, jusqu'à devenir l'icône flottante sur sa pastille
+/// ronde (comme l'onglet sélectionné). Relâchée assez loin : renvoie la position de la souris (dans
+/// la fenêtre principale), où la nouvelle fenêtre s'ouvre ; plus près, rien ne se passe.
+fn tear_off(ui: &egui::Ui, tab: Tab, r: &egui::Response) -> Option<Pos2> {
+    if !tab.detachable() || !(r.dragged() || r.drag_stopped()) {
+        return None;
+    }
+    let pos = ui.ctx().pointer_latest_pos()?;
+    let origin = r.rect.center();
+    let t = ((pos - origin).length() / TEAR_DIST).clamp(0.0, 1.0);
+    if r.drag_stopped() {
+        TEAR_SHAPED.store(false, std::sync::atomic::Ordering::Relaxed);
+        return (t >= 1.0).then_some(pos);
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    paint_torn(ui.ctx(), tab, origin, pos, t);
+    ui.ctx().request_repaint();
+    None
+}
+
+/// Titre de la petite fenêtre qui porte l'icône hors de l'app (repérée par Windows pour la découper).
+const TEAR_TITLE: &str = "WorkTable — onglet détaché";
+/// Demi-côté (points) de cette fenêtre : pastille au plus grand et son ombre.
+const TEAR_HALF: f32 = 34.0;
+/// Fenêtre de l'icône déjà découpée en rond (une fois par glisser).
+static TEAR_SHAPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Copie de l'icône en cours d'extraction : `t` = 0 tout contre l'originale, 1 = détachée. Dans
+/// l'app, elle est dessinée par-dessus tout ; hors de l'app (la souris est sortie de la fenêtre),
+/// elle est portée par une petite fenêtre ronde, transparente aux clics, qui suit la souris.
+fn paint_torn(ctx: &egui::Context, tab: Tab, origin: Pos2, pos: Pos2, t: f32) {
+    let e = t * t * (3.0 - 2.0 * t);
+    if ctx.content_rect().contains(pos) {
+        // Revenue dans l'app : la petite fenêtre disparaît (elle sera recréée et redécoupée).
+        TEAR_SHAPED.store(false, std::sync::atomic::Ordering::Relaxed);
+        let p = ctx.layer_painter(egui::LayerId::new(Order::Tooltip, egui::Id::unique("wt_tab_tear")));
+        // Fil qui relie encore la copie à l'icône d'origine, de plus en plus ténu.
+        if t < 1.0 {
+            p.line_segment([origin, pos], Stroke::new(2.0 * (1.0 - e), theme::TEXT_FAINT().gamma_multiply(1.0 - e)));
+        }
+        draw_torn(&p, tab, pos, t);
+        return;
+    }
+    // Hors de l'app : point de l'écran = fenêtre principale + position de la souris.
+    let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else { return };
+    let screen = inner.min + pos.to_vec2();
+    let size = vec2(2.0 * TEAR_HALF, 2.0 * TEAR_HALF);
+    let builder = egui::ViewportBuilder::default()
+        .with_title(TEAR_TITLE)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_mouse_passthrough(true)
+        .with_window_level(egui::WindowLevel::AlwaysOnTop)
+        .with_inner_size(size)
+        .with_position(screen - size / 2.0);
+    ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("wt_tab_tear"), builder, |ui, _| {
+        draw_torn(ui.painter(), tab, Pos2::new(TEAR_HALF, TEAR_HALF), t);
+        // Une fois par glisser : fenêtre sans liseré, fond transparent, découpée en rond (rien
+        // d'autre que la pastille ne peut apparaître, même sans vraie transparence).
+        if !TEAR_SHAPED.load(std::sync::atomic::Ordering::Relaxed) {
+            let ppp = ui.ctx().pixels_per_point();
+            let d = (2.0 * TEAR_HALF * ppp).round() as i32;
+            crate::notify::strip_border(TEAR_TITLE);
+            crate::notify::clear_backdrop(TEAR_TITLE);
+            if crate::notify::shape_window(TEAR_TITLE, [0, 0, d, d], d) {
+                TEAR_SHAPED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    });
+}
+
+/// Dessin de la copie de l'icône, centrée sur `pos` : pastille ronde qui se remplit (contour
+/// d'abord, disque plein à la fin, avec son ombre), icône qui grandit et s'inverse dessus.
+fn draw_torn(p: &Painter, tab: Tab, pos: Pos2, t: f32) {
+    // Construction douce, avec un léger rebond quand elle se détache.
+    let e = t * t * (3.0 - 2.0 * t);
+    let r = BUTTON / 2.0 * (0.55 + 0.45 * e) * if t >= 1.0 { 1.06 } else { 1.0 };
+    p.circle_filled(pos + vec2(0.0, 6.0 * e), r + 4.0 * e, Color32::from_black_alpha((90.0 * e) as u8));
+    p.circle_filled(pos, r, theme::TEXT().gamma_multiply(e));
+    p.circle_stroke(pos, r, Stroke::new(1.5, theme::TEXT().gamma_multiply(0.35 + 0.65 * (1.0 - e))));
+    // Icône : couleur de l'interface au départ, inversée sur la pastille à la fin.
+    let size = 18.0 * (0.8 + 0.25 * e);
+    let color = lerp_color(theme::TEXT_MUTED(), theme::BG(), e).gamma_multiply(0.5 + 0.5 * e);
+    draw_icon(p, Rect::from_center_size(pos, vec2(size, size)), tab, color, 1.0);
+}
+
 fn nav_button(ui: &mut egui::Ui, tab: Tab, active: bool, hl: &mut Liquid, tip: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click());
+    // Clic : ouvrir l'onglet ; clic maintenu et glissé : le détacher (voir `tear_off`).
+    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     // Pas d'infobulle quand l'aperçu des notifications de cet onglet est ouvert.
     let resp = if tip { resp.on_hover_text(tab.label()) } else { resp };

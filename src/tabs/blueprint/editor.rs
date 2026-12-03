@@ -329,7 +329,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, center: Pos2, g: &mut Graph, ed: &mut
         if !nui.clip_rect().intersects(srect.expand(20.0)) {
             continue;
         }
-        let body = nui.interact(srect, egui::Id::unique(("wt_bp_node", &g.id, id)), Sense::click_and_drag());
+        let body = nui.interact(srect, crate::scope::id(("wt_bp_node", &g.id, id)), Sense::click_and_drag());
         if body.drag_started_by(egui::PointerButton::Primary) || body.clicked() {
             front = Some(id);
         }
@@ -598,7 +598,7 @@ fn normal_style(ui: &mut egui::Ui) {
 /// Champ d'une entrée ou d'un réglage. Renvoie `true` si la valeur a changé.
 fn field_widget(ui: &mut egui::Ui, cam: &Cam, r: Rect, node: &mut Node, pd: &PinDef, graph: &str) -> bool {
     let key = pd.key;
-    let id = egui::Id::unique(("wt_bp_field", graph, node.id, key));
+    let id = crate::scope::id(("wt_bp_field", graph, node.id, key));
     let set = |node: &mut Node, v: serde_json::Value| {
         node.values.insert(key.to_string(), v);
         true
@@ -688,7 +688,7 @@ fn keywords_widget(ui: &mut egui::Ui, cam: &Cam, r: Rect, node: &mut Node, pd: &
         );
         // Croix : retire le mot.
         let x = Rect::from_center_size(Pos2::new(pr.right() - cam.s(9.0), pr.center().y), cam.v(14.0, 14.0));
-        let resp = ui.interact(x, egui::Id::unique(("wt_bp_kw_x", graph, node.id, key, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = ui.interact(x, crate::scope::id(("wt_bp_kw_x", graph, node.id, key, i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let ink = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(0xB0) };
         let (c, k) = (x.center(), cam.s(2.8));
         p.line_segment([c + vec2(-k, -k), c + vec2(k, k)], Stroke::new(cam.s(1.3), ink));
@@ -703,7 +703,7 @@ fn keywords_widget(ui: &mut egui::Ui, cam: &Cam, r: Rect, node: &mut Node, pd: &
         changed = true;
     }
     // Champ d'ajout : le texte en cours de saisie reste en mémoire d'egui.
-    let id = egui::Id::unique(("wt_bp_kw_input", graph, node.id, key));
+    let id = crate::scope::id(("wt_bp_kw_input", graph, node.id, key));
     let mut draft: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let hint = if words.is_empty() { t!(hint_fr, hint_en) } else { "+" };
     let edit = egui::TextEdit::singleline(&mut draft).id(id).hint_text(hint).font(cam.font(11.5)).margin(cam.v(5.0, 1.0)).desired_width(at(input).width());
@@ -761,7 +761,7 @@ fn draw_logo(p: &egui::Painter, r: Rect, key: &str, col: Color32) {
 /// Zone cliquable d'une pin : tirer un fil, ou le rompre (Alt + clic).
 fn pin_widget(ui: &mut egui::Ui, cam: &Cam, pos: Pos2, pin: PinRef, graph: &str) -> Option<PinAction> {
     let r = Rect::from_center_size(pos, cam.v(18.0, 18.0));
-    let resp = ui.interact(r, egui::Id::unique(("wt_bp_pin", graph, pin.node, pin.key, pin.output)), Sense::click_and_drag());
+    let resp = ui.interact(r, crate::scope::id(("wt_bp_pin", graph, pin.node, pin.key, pin.output)), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::Crosshair).on_hover_text(pin.ty.label());
     if resp.hovered() {
         ui.painter().circle_filled(pos, cam.s(PIN_R + 4.0), Color32::from_white_alpha(18));

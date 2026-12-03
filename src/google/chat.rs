@@ -120,6 +120,7 @@ pub struct Person {
     pub photo: Option<String>,
 }
 
+#[derive(Clone)]
 pub enum ChatEvent {
     Me(String),
     Spaces(Vec<Space>),

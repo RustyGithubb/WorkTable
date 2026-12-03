@@ -79,7 +79,7 @@ pub fn field_bare(ui: &mut egui::Ui, label: &str, text: &mut String, salt: &str,
 #[allow(clippy::too_many_arguments)]
 fn field_impl(ui: &mut egui::Ui, label: &str, text: &mut String, salt: &str, hint: &str, book: &Contacts, st: &mut Suggest, bare: bool) -> egui::Response {
     let ctx = ui.ctx().clone();
-    let id = egui::Id::unique(("wt_recipients", salt));
+    let id = crate::scope::id(("wt_recipients", salt));
     if st.refocus == Some(id) {
         move_cursor_to_end(&ctx, id, text);
         st.refocus = None;

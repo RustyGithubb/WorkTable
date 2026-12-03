@@ -247,7 +247,7 @@ pub fn show(ui: &mut egui::Ui, st: &mut NotesState, cal: &CalendarState, mail: &
             st.notice = None;
         } else {
             let text = text.clone();
-            egui::Area::new(egui::Id::unique("wt_notes_toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -28.0)).show(ui.ctx(), |ui| {
+            egui::Area::new(crate::scope::id("wt_notes_toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -28.0)).show(ui.ctx(), |ui| {
                 egui::Frame::new()
                     .fill(theme::SURFACE_HI())
                     .stroke(Stroke::new(1.0, theme::BORDER()))
@@ -320,7 +320,7 @@ fn section(ui: &mut egui::Ui, title: &str, n: usize) {
 fn note_row(ui: &mut egui::Ui, n: &Note, selected: bool, salt: &str, clicked: &mut Option<String>, act: &mut Option<(String, &'static str)>) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
-    let id = egui::Id::unique(("wt_note_row", salt, &n.id));
+    let id = crate::scope::id(("wt_note_row", salt, &n.id));
     let resp = ui.interact(r, id, Sense::click());
     // Survol de toute la ligne (y compris l'étoile, qui passe devant la ligne).
     let over = ui.rect_contains_pointer(r);
@@ -597,7 +597,7 @@ fn page(ui: &mut egui::Ui, st: &mut NotesState, idx: usize, edit: bool, locked: 
     let note = &mut st.notes[idx];
     // Titre.
     if edit {
-        let id = egui::Id::unique(("wt_note_title", &note.id));
+        let id = crate::scope::id(("wt_note_title", &note.id));
         let out = egui::TextEdit::multiline(&mut note.title)
             .id(id)
             .frame(egui::Frame::NONE)
@@ -737,12 +737,12 @@ fn chip(ui: &mut egui::Ui, l: &NoteLink, edit: bool) -> (bool, bool) {
             }
         })
         .response;
-    let resp = ui.interact(resp.rect, egui::Id::unique(("wt_note_chip", format!("{l:?}"))), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = ui.interact(resp.rect, crate::scope::id(("wt_note_chip", format!("{l:?}"))), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     // Croix « Détacher » : interagie en dernier pour passer devant la pastille.
     let mut del = false;
     if let Some(x) = cross {
         let xr = ui
-            .interact(x, egui::Id::unique(("wt_note_chip_x", format!("{l:?}"))), Sense::click())
+            .interact(x, crate::scope::id(("wt_note_chip_x", format!("{l:?}"))), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(t!("Détacher de la note", "Detach from the note"));
         let p = ui.painter();
@@ -973,7 +973,7 @@ fn dialogs(ctx: &egui::Context, st: &mut NotesState, cal: &CalendarState, mail: 
     if let Some(id) = st.confirm_delete.clone() {
         let title = st.notes.iter().find(|n| n.id == id).map(|n| n.display_title()).unwrap_or_default();
         let mut close = false;
-        let r = egui::Modal::new(egui::Id::unique("wt_note_delete")).show(ctx, |ui| {
+        let r = egui::Modal::new(crate::scope::id("wt_note_delete")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.label(RichText::new(t!("Supprimer la note ?", "Delete the note?")).size(16.0).strong());
             ui.add_space(4.0);
@@ -1011,7 +1011,7 @@ fn dialogs(ctx: &egui::Context, st: &mut NotesState, cal: &CalendarState, mail: 
     if let Some(pw) = &mut st.password {
         let mut close = false;
         let mut submit = false;
-        let r = egui::Modal::new(egui::Id::unique("wt_note_password")).show(ctx, |ui| {
+        let r = egui::Modal::new(crate::scope::id("wt_note_password")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.label(RichText::new(t!("Protéger la note par mot de passe", "Protect the note with a password")).size(16.0).strong());
             ui.add_space(4.0);
@@ -1063,5 +1063,58 @@ fn dialogs(ctx: &egui::Context, st: &mut NotesState, cal: &CalendarState, mail: 
         if close || r.should_close() {
             st.password = None;
         }
+    }
+}
+
+/// Navigation d'une fenêtre de l'onglet ouvert plusieurs fois (voir `app.rs`, `TabView`) : note
+/// ouverte et son éditeur, recherche, saisies en cours (mot de passe, lien, mention). Les notes
+/// restent communes.
+pub struct NotesView {
+    selected: Option<String>,
+    query: String,
+    ed: editor::Ed,
+    focus_title: bool,
+    picker: Option<links::Picker>,
+    password: Option<Password>,
+    unlock: String,
+    unlock_error: Option<String>,
+    unlock_focus: bool,
+    confirm_delete: Option<String>,
+    mention: Option<(u64, usize)>,
+    refocus: Option<((u64, usize, usize), u8)>,
+}
+
+impl NotesState {
+    /// Vue d'une nouvelle fenêtre : même note que la fenêtre principale.
+    pub fn new_view(&self) -> NotesView {
+        NotesView {
+            selected: self.selected.clone(),
+            query: String::new(),
+            ed: editor::Ed::default(),
+            focus_title: false,
+            picker: None,
+            password: None,
+            unlock: String::new(),
+            unlock_error: None,
+            unlock_focus: false,
+            confirm_delete: None,
+            mention: None,
+            refocus: None,
+        }
+    }
+
+    pub fn swap_view(&mut self, v: &mut NotesView) {
+        std::mem::swap(&mut self.selected, &mut v.selected);
+        std::mem::swap(&mut self.query, &mut v.query);
+        std::mem::swap(&mut self.ed, &mut v.ed);
+        std::mem::swap(&mut self.focus_title, &mut v.focus_title);
+        std::mem::swap(&mut self.picker, &mut v.picker);
+        std::mem::swap(&mut self.password, &mut v.password);
+        std::mem::swap(&mut self.unlock, &mut v.unlock);
+        std::mem::swap(&mut self.unlock_error, &mut v.unlock_error);
+        std::mem::swap(&mut self.unlock_focus, &mut v.unlock_focus);
+        std::mem::swap(&mut self.confirm_delete, &mut v.confirm_delete);
+        std::mem::swap(&mut self.mention, &mut v.mention);
+        std::mem::swap(&mut self.refocus, &mut v.refocus);
     }
 }
