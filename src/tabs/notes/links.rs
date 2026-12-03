@@ -37,12 +37,17 @@ pub struct Picker {
     pub mails: Vec<Summary>,
     searching: bool,
     focus: bool,
+    /// Préfixe des recherches lancées (`PREFIX` pour une note, `TASK_PREFIX` pour une tâche) et titre.
+    prefix: &'static str,
+    for_task: bool,
     /// Entrée dans le champ de recherche : choisit le premier résultat.
     pick_first: bool,
 }
 
 /// Préfixe des recherches lancées par les notes (pour router les résultats).
 pub const PREFIX: &str = "note:";
+/// Même chose pour le sélecteur d'une tâche (tableau des tâches).
+pub const TASK_PREFIX: &str = "task:";
 
 impl Picker {
     pub fn new(tab: Tab) -> Self {
@@ -59,7 +64,14 @@ impl Picker {
             searching: false,
             focus: true,
             pick_first: false,
+            prefix: PREFIX,
+            for_task: false,
         }
+    }
+
+    /// Sélecteur d'une tâche (titre et préfixe de recherche propres).
+    pub fn for_task(tab: Tab) -> Self {
+        Picker { prefix: TASK_PREFIX, for_task: true, ..Self::new(tab) }
     }
 
     pub fn on_drive(&mut self, query: &str, files: Vec<DriveFile>) {
@@ -109,7 +121,7 @@ pub fn show(ctx: &egui::Context, p: &mut Picker, cal: &CalendarState, mail: &Mai
     // Recherche Gmail / Drive après une courte pause de frappe.
     let q = p.query.trim().to_string();
     if matches!(p.tab, Tab::Mail | Tab::Drive) && q.chars().count() >= 2 && p.edited.is_some_and(|t| t.elapsed() > Duration::from_millis(350)) {
-        let key = format!("{PREFIX}{}:{q}", if p.tab == Tab::Mail { "m" } else { "d" });
+        let key = format!("{}{}:{q}", p.prefix, if p.tab == Tab::Mail { "m" } else { "d" });
         if key != p.sent {
             p.sent = key.clone();
             p.searching = true;
@@ -134,7 +146,8 @@ pub fn show(ctx: &egui::Context, p: &mut Picker, cal: &CalendarState, mail: &Mai
         ui.set_width(580.0);
         ui.set_min_height(470.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("Rattacher à la note", "Link to the note")).size(17.0).strong());
+            let title = if p.for_task { t!("Rattacher à la tâche", "Link to the task") } else { t!("Rattacher à la note", "Link to the note") };
+            ui.label(RichText::new(title).size(17.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new("✕").frame(false)).clicked() {
                     *close = true;

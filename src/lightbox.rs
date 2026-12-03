@@ -27,6 +27,8 @@ struct Viewer {
     open: OpenWith,
     zoom: f32,
     pan: egui::Vec2,
+    /// Fenêtre où l'image a été ouverte (principale ou onglet détaché) : affichée là seulement.
+    window: egui::ViewportId,
 }
 
 static VIEWER: Mutex<Option<Viewer>> = Mutex::new(None);
@@ -36,8 +38,8 @@ static TAG: Mutex<Option<String>> = Mutex::new(None);
 pub fn open(ctx: &egui::Context, key: impl Into<String>, tex: TextureHandle, name: impl Into<String>, open: OpenWith) {
     // Le champ de texte actif ne doit pas recevoir les touches de la visionneuse (+, −, 0…).
     ctx.memory_mut(|m| m.stop_text_input());
-    *VIEWER.lock().unwrap() = Some(Viewer { key: key.into(), tex, name: name.into(), open, zoom: 1.0, pan: egui::Vec2::ZERO });
-    ctx.request_repaint();
+    *VIEWER.lock().unwrap() = Some(Viewer { key: key.into(), tex, name: name.into(), open, zoom: 1.0, pan: egui::Vec2::ZERO, window: ctx.viewport_id() });
+    ctx.request_repaint_of(ctx.viewport_id());
 }
 
 /// Image affichée (sa clé), s'il y en a une.
@@ -58,10 +60,11 @@ pub fn take_tag(prefix: &str) -> Option<String> {
     if t.as_deref().is_some_and(|s| s.starts_with(prefix)) { t.take() } else { None }
 }
 
-/// À appeler une fois par image, avant les onglets (la visionneuse prend Échap pour elle).
+/// À appeler une fois par image et par fenêtre, avant les onglets (la visionneuse prend Échap
+/// pour elle) ; elle ne s'affiche que dans la fenêtre où l'image a été ouverte.
 pub fn show(ctx: &egui::Context) {
     let mut guard = VIEWER.lock().unwrap();
-    let Some(v) = guard.as_mut() else { return };
+    let Some(v) = guard.as_mut().filter(|v| v.window == ctx.viewport_id()) else { return };
     let screen = ctx.content_rect();
     let size = v.tex.size_vec2();
     let mut close = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));

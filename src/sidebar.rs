@@ -803,6 +803,12 @@ pub(crate) fn draw_icon(p: &Painter, r: Rect, tab: Tab, c: Color32, phase: f32) 
         Tab::Settings => draw_gear(p, r, c, phase),
         Tab::Custom(_) => crate::sidebar::paint_logo(p, r, c),
         Tab::Blueprint => draw_blueprint(p, r, c, phase, w),
+        // Tâches : case cochée.
+        Tab::Tasks => {
+            let b = r.shrink(2.5 * w);
+            p.rect_stroke(b, k, s, egui::StrokeKind::Middle);
+            p.line(vec![b.lerp_inside(vec2(0.22, 0.52)), b.lerp_inside(vec2(0.44, 0.74)), b.lerp_inside(vec2(0.8, 0.3))], s);
+        }
         Tab::Dashboard => {
             let g = 3.0 * w;
             let side = (r.width() - g) / 2.0;

@@ -5,6 +5,26 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.1
+
+### Ajouté
+- Tâches : nouvel état « En attente » pour une tâche qui attend quelqu'un ou quelque chose. On indique de qui ou de quoi il s'agit, avec une date de relance facultative. Un rappel apparaît quand la relance est passée ou après 3 jours.
+- Tâches : nouvel état « En pause ».
+- Tâches : étapes, dont des étapes de validation datées.
+- Tâches : champs à remplir pour chaque tâche.
+- Tâches : rattachement à une tâche de mails, messages, fichiers Drive, événements et notes.
+- Tâches : une note peut être liée à une tâche. Un lien de retour dans la note rouvre la tâche.
+- Tableau de bord : panneau Tâches en galerie, avec une section par état et des cartes côte à côte. Les sections se replient. Glisser une carte change son état, et un clic sur une carte ouvre la tâche dans le tableau.
+- Nouveau tableau des tâches dans sa propre fenêtre (bouton « ⤢ Ouvrir le tableau ») : liste par état à gauche, fiche détaillée à droite.
+
+### Corrigé
+- La recherche Ctrl+Espace et les actions de navigation lancées depuis une fenêtre détachée s'appliquent désormais dans cette fenêtre.
+- Une image ouverte depuis un mail ou un message s'affiche dans la fenêtre détachée et non plus dans la fenêtre principale.
+
+### Changé
+- Tâches : un double-clic sur une carte ne renomme plus la tâche. On passe par le clic droit ou par la fiche.
+- Attention : un poste resté en 0.7.0 ne peut pas relire une liste de tâches synchronisée qui contient les états « En attente » ou « En pause ». Mettre à jour tous les postes.
+
 ## 0.7.0
 
 ### Ajouté

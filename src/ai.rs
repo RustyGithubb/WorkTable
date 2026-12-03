@@ -381,7 +381,7 @@ pub fn context(mail: &MailState, cal: &CalendarState, prefs: &Prefs, tasks: &Tas
 
     // Tâches.
     out.push_str("\n## Tâches\n");
-    for (s, label) in [(Status::Doing, "en cours"), (Status::Todo, "à faire"), (Status::Done, "archivée aujourd'hui")] {
+    for (s, label) in [(Status::Doing, "en cours"), (Status::Waiting, "en attente"), (Status::Todo, "à faire"), (Status::Paused, "en pause"), (Status::Done, "archivée aujourd'hui")] {
         for t in tasks.column(s) {
             let days = (now.timestamp_millis() - t.since) / 86_400_000;
             out.push_str(&format!("- [{label}] {} ({})\n", short(&t.title, 100), crate::tasks::ago(days)));

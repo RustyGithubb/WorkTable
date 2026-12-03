@@ -9,6 +9,7 @@ pub mod messages;
 pub mod notes;
 pub mod plannings;
 pub mod settings;
+pub mod tasks;
 pub mod timeline;
 
 use chrono::{Datelike, Weekday};

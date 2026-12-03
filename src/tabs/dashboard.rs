@@ -1,4 +1,4 @@
-//! Tableau de bord : planning du jour, mails non lus / épinglés, rappels, Kanban de tâches
+//! Tableau de bord : planning du jour, mails non lus / épinglés, rappels, galerie de tâches
 //! (avec archives quotidiennes) et derniers fichiers reçus par mail.
 
 use chrono::{Local, TimeZone};
@@ -24,6 +24,8 @@ pub enum DashAction {
     GridEvent(CalEvent),
     /// Conversation Google Chat (espace) d'un message épinglé.
     Chat(String),
+    /// Tableau des tâches (dans sa fenêtre), sur une tâche ou non.
+    TaskBoard(Option<u64>),
 }
 
 /// Ce dont les panneaux ont besoin (tableau de bord et onglets personnalisés).
@@ -84,7 +86,7 @@ pub fn draw(kind: &str, ui: &mut egui::Ui, d: &mut Deps, view: &Prefs, b: &Badge
         "mails" => panel(ui, "Mails", &b.mail, |ui| mails(ui, d.mail, out)),
         "pinned" => panel(ui, t!("Messages épinglés", "Pinned messages"), &b.pinned, |ui| pinned_messages(ui, d.pins, out)),
         "reminders" => panel(ui, t!("Rappels", "Reminders"), "", |ui| reminders(ui, d.tasks)),
-        "tasks" => tasks_panel(ui, d.tasks, &b.doing),
+        "tasks" => tasks_panel(ui, d.tasks, &b.doing, out),
         "files" => {
             let two = ui.available_width() > 700.0;
             panel(ui, t!("Fichiers reçus", "Received files"), "", |ui| files(ui, d.mail, d.acc, two, b.file_count, out))
@@ -476,6 +478,7 @@ fn reminders(ui: &mut egui::Ui, tasks: &mut Tasks) {
                     }
                     let what = match status {
                         Status::Todo => tf!("À faire · {}", "To do · {}", tasks::ago(days)),
+                        Status::Waiting => tf!("À relancer · {}", "Follow up · {}", tasks::ago(days)),
                         _ => tf!("En cours · {}", "In progress · {}", tasks::ago(days)),
                     };
                     ui.horizontal(|ui| {
@@ -484,7 +487,7 @@ fn reminders(ui: &mut egui::Ui, tasks: &mut Tasks) {
                             if ui.small_button(t!("✓ Archiver", "✓ Archive")).clicked() {
                                 tasks.set_status(id, Status::Done);
                             }
-                            if status == Status::Todo && ui.small_button(t!("▶ Commencer", "▶ Start")).clicked() {
+                            if matches!(status, Status::Todo | Status::Waiting) && ui.small_button(t!("▶ Commencer", "▶ Start")).clicked() {
                                 tasks.set_status(id, Status::Doing);
                             }
                         });
@@ -745,337 +748,6 @@ fn due_of(f: &TimerForm, now: i64) -> Result<i64, String> {
     Ok(ms)
 }
 
-// --- Kanban -----------------------------------------------------------------------------------
-
-struct TaskDrag(u64);
-
-fn kanban(ui: &mut egui::Ui, tasks: &mut Tasks) {
-    let gap = 10.0;
-    let col_w = (ui.available_width() - 2.0 * gap) / 3.0;
-    let h = ui.available_height();
-    let dragging = egui::DragAndDrop::payload::<TaskDrag>(ui.ctx());
-    let mut edits = CardEdits::default();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for status in Status::ALL {
-            let r = ui
-                .allocate_ui_with_layout(vec2(col_w, h), Layout::top_down(Align::Min), |ui| {
-                    ui.set_min_size(vec2(col_w, h));
-                    egui::Frame::new().fill(theme::BG()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-                        ui.set_width(col_w - 16.0);
-                        ui.set_min_height(h - 16.0);
-                        let items = tasks.column(status);
-                        ui.horizontal(|ui| {
-                            let c = match status {
-                                Status::Todo => theme::TEXT_MUTED(),
-                                Status::Doing => theme::LINK(),
-                                Status::Done => Color32::from_rgb(0x4C, 0xAF, 0x7A),
-                            };
-                            let (d, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                            ui.painter().circle_filled(d.center(), 4.0, c);
-                            ui.label(RichText::new(status.label().to_uppercase()).small().strong().color(theme::TEXT_MUTED()));
-                            ui.label(RichText::new(items.len().to_string()).small().color(theme::TEXT_FAINT()));
-                            // Mention seulement si elle tient (colonne étroite : rien).
-                            if status == Status::Done && ui.available_width() > 120.0 {
-                                ui.label(RichText::new(t!("· vidé chaque jour", "· cleared every day")).small().color(theme::TEXT_FAINT()));
-                            }
-                        });
-                        ui.add_space(6.0);
-                        if status == Status::Todo {
-                            let id = crate::scope::id("wt_dash_new_task");
-                            let mut text: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-                            let edit =
-                                egui::TextEdit::singleline(&mut text).hint_text(t!("+ Ajouter une tâche (Entrée)", "+ Add a task (Enter)")).desired_width(f32::INFINITY).show(ui);
-                            crate::spell::check(ui, &edit, &mut text);
-                            let r = edit.response.response;
-                            if r.changed()
-                                && let Some(t) = crate::tabs::messages::emoji::replace_codes(&text)
-                            {
-                                text = t;
-                            }
-                            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !text.trim().is_empty() {
-                                tasks.add(&text);
-                                text.clear();
-                                r.request_focus();
-                            }
-                            ui.ctx().data_mut(|d| d.insert_temp(id, text));
-                            ui.add_space(6.0);
-                        }
-                        let items: Vec<tasks::Task> = tasks.column(status).into_iter().cloned().collect();
-                        let alarms: Vec<(u64, i64)> = tasks.timers.iter().map(|t| (t.task, t.due)).collect();
-                        egui::ScrollArea::vertical().id_salt(("dash_kanban", status.label())).auto_shrink([false, false]).show(ui, |ui| {
-                            for t in &items {
-                                let alarm = alarms.iter().filter(|(x, _)| *x == t.id).map(|(_, d)| *d).min();
-                                task_card(ui, t, alarm, &mut edits);
-                            }
-                            if tasks.column(status).is_empty() {
-                                ui.label(RichText::new(if dragging.is_some() { t!("Déposer ici", "Drop here") } else { "—" }).small().color(theme::TEXT_FAINT()));
-                            }
-                        });
-                    });
-                })
-                .response;
-            // Dépôt d'une tâche glissée dans cette colonne.
-            if let Some(d) = &dragging
-                && ui.ctx().pointer_latest_pos().is_some_and(|p| r.rect.contains(p))
-            {
-                ui.painter().rect_stroke(r.rect, CornerRadius::same(10), Stroke::new(1.5, theme::TODAY()), egui::StrokeKind::Inside);
-                if ui.input(|i| i.pointer.any_released()) {
-                    edits.moves.push((d.0, status));
-                    egui::DragAndDrop::clear_payload(ui.ctx());
-                }
-            }
-        }
-    });
-    if let (Some(d), Some(p)) = (dragging, ui.ctx().pointer_latest_pos())
-        && let Some(t) = tasks.list.iter().find(|t| t.id == d.0)
-    {
-        let title = t.title.clone();
-        egui::Area::new(crate::scope::id("wt_task_ghost")).order(egui::Order::Tooltip).fixed_pos(p + vec2(12.0, 8.0)).interactable(false).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.label(RichText::new(title).strong());
-            });
-        });
-    }
-    for (id, s) in edits.moves {
-        tasks.set_status(id, s);
-    }
-    for (id, t) in edits.renames {
-        tasks.rename(id, &t);
-    }
-    for (id, t) in edits.summaries {
-        tasks.set_summary(id, &t);
-    }
-    for id in edits.deletes {
-        tasks.remove(id);
-    }
-}
-
-/// Modifications demandées depuis les cartes du Kanban (appliquées après l'affichage).
-#[derive(Default)]
-struct CardEdits {
-    moves: Vec<(u64, Status)>,
-    deletes: Vec<u64>,
-    renames: Vec<(u64, String)>,
-    summaries: Vec<(u64, String)>,
-}
-
-/// Lignes du résumé affichées sur la carte (le reste au survol).
-const SUMMARY_LINES: usize = 4;
-
-/// Carte d'une tâche : titre, résumé, ancienneté, rappel (`alarm`), boutons.
-/// Double-clic : renommer ; clic droit : renommer, résumé, effacer.
-fn task_card(ui: &mut egui::Ui, task: &tasks::Task, alarm: Option<i64>, out: &mut CardEdits) {
-    let (id, title, since, status) = (task.id, task.title.as_str(), task.since, task.status);
-    let edit_id = crate::scope::id(("wt_task_edit", id));
-    let editing: Option<String> = ui.ctx().data(|d| d.get_temp(edit_id));
-    let sum_id = crate::scope::id(("wt_task_summary", id));
-    let summary_edit: Option<String> = ui.ctx().data(|d| d.get_temp(sum_id));
-    // Zone de la carte (glisser, double-clic, clic droit) enregistrée AVANT son contenu, à la place
-    // qu'elle occupait à l'image précédente : les boutons et le résumé, dessinés ensuite, restent
-    // au-dessus et cliquables. Pendant une saisie, la carte ne capte pas la souris.
-    let rect_id = crate::scope::id(("wt_task_rect", id));
-    let busy = editing.is_some() || summary_edit.is_some();
-    let card = if busy { None } else { ui.ctx().data(|d| d.get_temp::<Rect>(rect_id)).map(|r| ui.interact(r, crate::scope::id(("wt_task_card", id)), Sense::click_and_drag())) };
-    let frame = egui::Frame::new()
-        .fill(theme::SURFACE_HI())
-        .stroke(Stroke::new(1.0, theme::BORDER()))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // Textes non sélectionnables : un glisser sur la carte la déplace.
-            ui.style_mut().interaction.selectable_labels = false;
-            if let Some(mut t) = editing.clone() {
-                // Renommage : Entrée ou clic ailleurs pour valider, Échap pour annuler.
-                let field_id = edit_id.with("field");
-                let mut done = false;
-                let mut cancel = false;
-                ui.horizontal(|ui| {
-                    let edit = egui::TextEdit::singleline(&mut t).id(field_id).desired_width(ui.available_width() - 60.0).show(ui);
-                    crate::spell::check(ui, &edit, &mut t);
-                    let r = edit.response.response;
-                    if r.changed()
-                        && let Some(x) = crate::tabs::messages::emoji::replace_codes(&t)
-                    {
-                        t = x;
-                    }
-                    // Focus donné une seule fois, à l'ouverture (sinon le champ ne peut jamais être quitté).
-                    let started = edit_id.with("started");
-                    if !ui.ctx().data(|d| d.get_temp::<bool>(started)).unwrap_or(false) {
-                        r.request_focus();
-                        ui.ctx().data_mut(|d| d.insert_temp(started, true));
-                    }
-                    if r.lost_focus() {
-                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            cancel = true;
-                        } else {
-                            done = true;
-                        }
-                    }
-                    if ui.small_button("✓").on_hover_text(t!("Valider (Entrée)", "Confirm (Enter)")).clicked() {
-                        done = true;
-                    }
-                    if ui.small_button("✕").on_hover_text(t!("Annuler (Échap)", "Cancel (Esc)")).clicked() {
-                        cancel = true;
-                    }
-                });
-                if done || cancel {
-                    if done && !t.trim().is_empty() {
-                        out.renames.push((id, t.trim().to_string()));
-                    }
-                    ui.ctx().data_mut(|d| {
-                        d.remove::<String>(edit_id);
-                        d.remove::<bool>(edit_id.with("started"));
-                    });
-                } else {
-                    ui.ctx().data_mut(|d| d.insert_temp(edit_id, t));
-                }
-                return;
-            }
-            ui.add(egui::Label::new(RichText::new(title).color(if status == Status::Done { theme::TEXT_MUTED() } else { theme::TEXT() })).wrap());
-            if let Some(mut s) = summary_edit.clone() {
-                // Résumé : champ sur plusieurs lignes (Entrée = nouvelle ligne).
-                ui.add_space(4.0);
-                let field_id = sum_id.with("field");
-                let edit = egui::TextEdit::multiline(&mut s)
-                    .id(field_id)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(t!("Résumé, notes, étapes… (plusieurs lignes)", "Summary, notes, steps… (several lines)"))
-                    .show(ui);
-                crate::spell::check(ui, &edit, &mut s);
-                let r = edit.response.response;
-                if r.changed()
-                    && let Some(x) = crate::tabs::messages::emoji::replace_codes(&s)
-                {
-                    s = x;
-                }
-                let started = sum_id.with("started");
-                if !ui.ctx().data(|d| d.get_temp::<bool>(started)).unwrap_or(false) {
-                    r.request_focus();
-                    ui.ctx().data_mut(|d| d.insert_temp(started, true));
-                }
-                let mut done = r.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
-                let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                ui.horizontal(|ui| {
-                    if ui.small_button(t!("✓ Enregistrer", "✓ Save")).on_hover_text(t!("Ctrl + Entrée", "Ctrl + Enter")).clicked() {
-                        done = true;
-                    }
-                    if ui.small_button(t!("Annuler", "Cancel")).on_hover_text(t!("Échap", "Esc")).clicked() {
-                        cancel = true;
-                    }
-                });
-                if done || cancel {
-                    if done {
-                        out.summaries.push((id, s));
-                    }
-                    ui.ctx().data_mut(|d| {
-                        d.remove::<String>(sum_id);
-                        d.remove::<bool>(sum_id.with("started"));
-                    });
-                } else {
-                    ui.ctx().data_mut(|d| d.insert_temp(sum_id, s));
-                }
-                return;
-            }
-            // Résumé : premières lignes, le texte complet au survol ; clic = le modifier.
-            if !task.summary.trim().is_empty() {
-                let lines: Vec<&str> = task.summary.lines().collect();
-                let mut shown = lines.iter().take(SUMMARY_LINES).copied().collect::<Vec<_>>().join("\n");
-                if lines.len() > SUMMARY_LINES {
-                    shown.push_str("\n…");
-                }
-                ui.add_space(2.0);
-                let r = ui.add(egui::Label::new(RichText::new(shown).small().color(theme::TEXT_MUTED())).wrap().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::Text);
-                let r = if lines.len() > SUMMARY_LINES { r.on_hover_text(&task.summary) } else { r.on_hover_text(t!("Clic : modifier le résumé", "Click: edit the summary")) };
-                if r.clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(sum_id, task.summary.clone()));
-                }
-                ui.add_space(2.0);
-            }
-            let days = (Local::now().timestamp_millis() - since) / 86_400_000;
-            ui.horizontal(|ui| {
-                let when = match status {
-                    Status::Done => tf!("archivée à {}", "archived at {}", Local.timestamp_millis_opt(since).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default()),
-                    _ => tasks::ago(days),
-                };
-                ui.label(RichText::new(when).small().color(theme::TEXT_FAINT()));
-                if let Some(due) = alarm {
-                    let late = due <= Local::now().timestamp_millis();
-                    let color = if late { theme::TODAY() } else { theme::TEXT_MUTED() };
-                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                    widgets::alarm_icon(ui.painter(), r.center(), 12.0, color, 1.0);
-                    let hm = Local.timestamp_millis_opt(due).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default();
-                    ui.label(RichText::new(hm).small().color(color)).on_hover_text(tf!("Rappel {}", "Reminder {}", due_label(due)));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let small = |ui: &mut egui::Ui, t: &str, tip: &str| ui.add(egui::Button::new(RichText::new(t).small()).frame(false)).on_hover_text(tip).clicked();
-                    if small(ui, "✕", t!("Supprimer", "Delete")) {
-                        out.deletes.push(id);
-                    }
-                    match status {
-                        Status::Todo => {
-                            if small(ui, "▶", t!("Passer en cours", "Move to in progress")) {
-                                out.moves.push((id, Status::Doing));
-                            }
-                        }
-                        Status::Doing => {
-                            if small(ui, "✓", t!("Archiver", "Archive")) {
-                                out.moves.push((id, Status::Done));
-                            }
-                            if small(ui, "◀", t!("Remettre à faire", "Move back to to-do")) {
-                                out.moves.push((id, Status::Todo));
-                            }
-                        }
-                        Status::Done => {
-                            if small(ui, "◀", t!("Reprendre", "Resume")) {
-                                out.moves.push((id, Status::Doing));
-                            }
-                        }
-                    }
-                    let tip = if task.summary.is_empty() { t!("Ajouter un résumé", "Add a summary") } else { t!("Modifier le résumé", "Edit the summary") };
-                    if small(ui, "≡", tip) {
-                        ui.ctx().data_mut(|d| d.insert_temp(sum_id, task.summary.clone()));
-                    }
-                });
-            });
-        });
-    ui.ctx().data_mut(|d| d.insert_temp(rect_id, frame.response.rect));
-    // Glisser la carte d'une colonne à l'autre ; double-clic pour renommer.
-    let Some(resp) = card else {
-        ui.add_space(6.0);
-        return;
-    };
-    resp.dnd_set_drag_payload(TaskDrag(id));
-    if resp.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-    } else if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-    }
-    if resp.double_clicked() {
-        ui.ctx().data_mut(|d| d.insert_temp(edit_id, title.to_string()));
-    }
-    // Clic droit : petit menu (renommer, résumé, effacer).
-    resp.context_menu(|ui| {
-        if ui.button(t!("✏  Renommer", "✏  Rename")).clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(edit_id, title.to_string()));
-            ui.close();
-        }
-        let label = if task.summary.is_empty() { t!("≡  Ajouter un résumé", "≡  Add a summary") } else { t!("≡  Modifier le résumé", "≡  Edit the summary") };
-        if ui.button(label).clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(sum_id, task.summary.clone()));
-            ui.close();
-        }
-        if ui.button(RichText::new(t!("🗑  Effacer la tâche", "🗑  Delete the task")).color(theme::TODAY())).clicked() {
-            out.deletes.push(id);
-            ui.close();
-        }
-    });
-    ui.add_space(6.0);
-}
-
 /// Phrase d'accueil, tirée au hasard au lancement parmi une douzaine.
 fn greeting() -> &'static str {
     const PHRASES: [&str; 12] = [
@@ -1116,11 +788,13 @@ fn greeting() -> &'static str {
 }
 
 /// Panneau Tâches : Kanban, ou les archives quand l'onglet « Archives » (à côté du titre) est ouvert.
-fn tasks_panel(ui: &mut egui::Ui, tasks: &mut Tasks, doing: &str) {
+fn tasks_panel(ui: &mut egui::Ui, tasks: &mut Tasks, doing: &str, out: &mut Option<DashAction>) {
     let id = crate::scope::id("wt_dash_archives_open");
     let open = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let n = tasks.archive.len();
     let mut toggle = false;
+    let mut board = false;
+    let mut opened = None;
     panel_with(
         ui,
         |ui| {
@@ -1147,17 +821,27 @@ fn tasks_panel(ui: &mut egui::Ui, tasks: &mut Tasks, doing: &str) {
             p.add(egui::Shape::line(vec![rot(-2.0, -4.0), rot(2.5, 0.0), rot(-2.0, 4.0)], Stroke::new(1.5, col)));
             p.galley(Pos2::new(r.left() + 23.0, r.center().y - g.size().y / 2.0), g, col);
             toggle = resp.clicked();
+            // Tableau des tâches, dans sa fenêtre.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                board = ui
+                    .button(t!("⤢ Ouvrir le tableau", "⤢ Open the board"))
+                    .on_hover_text(t!("Tâches, étapes, champs et éléments rattachés, dans une fenêtre", "Tasks, steps, fields and attachments, in a window"))
+                    .clicked();
+            });
         },
         |ui| {
             if open {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| archives_list(ui, tasks));
             } else {
-                kanban(ui, tasks);
+                opened = crate::tabs::tasks::gallery::show(ui, tasks);
             }
         },
     );
     if toggle {
         ui.ctx().data_mut(|d| d.insert_temp(id, !open));
+    }
+    if board || opened.is_some() {
+        *out = Some(DashAction::TaskBoard(opened));
     }
 }
 

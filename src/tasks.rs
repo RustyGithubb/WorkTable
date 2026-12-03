@@ -1,6 +1,11 @@
-//! Tâches du tableau de bord (petit Kanban) : À faire → En cours → Archivé.
-//! Le bloc « Archivé » repart à zéro chaque jour : les tâches archivées les jours précédents
-//! passent dans l'historique des archives. Sauvegarde locale : tasks.json.
+//! Tâches du tableau de bord : À faire, En cours, En attente (de quelqu'un, d'une réponse), En
+//! pause, Archivé. Le bloc « Archivé » repart à zéro chaque jour : les tâches archivées les jours
+//! précédents passent dans l'historique des archives. Sauvegarde locale : tasks.json
+//! (synchronisée par le NAS, fusion élément par élément : étapes et champs ont un identifiant).
+//!
+//! Une tâche peut porter des étapes (dont des étapes de validation), des champs à remplir, des
+//! éléments rattachés (mail, message, fichier Drive, événement : mêmes liens que les Notes) et
+//! une note liée.
 //!
 //! Rappels minutés : une tâche peut être rappelée à une heure donnée (après un délai, ou à une
 //! date fixe) ; notification à l'échéance, pastille dans le calendrier.
@@ -9,23 +14,55 @@ use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::notes_store::NoteLink;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     Todo,
     Doing,
     Done,
+    /// En attente de quelqu'un ou de quelque chose (voir `Task::waiting_for`).
+    Waiting,
+    /// Mise de côté, sans échéance.
+    Paused,
 }
 
 impl Status {
-    pub const ALL: [Status; 3] = [Status::Todo, Status::Doing, Status::Done];
+    /// Ordre d'affichage (galerie, tableau des tâches).
+    pub const ALL: [Status; 5] = [Status::Doing, Status::Waiting, Status::Todo, Status::Paused, Status::Done];
 
     pub fn label(self) -> &'static str {
         match self {
             Status::Todo => t!("À faire", "To do"),
             Status::Doing => t!("En cours", "In progress"),
+            Status::Waiting => t!("En attente", "Waiting"),
+            Status::Paused => t!("En pause", "On hold"),
             Status::Done => t!("Archivé", "Archived"),
         }
     }
+}
+
+/// Étape d'une tâche. Une étape de validation (`check`) se confirme explicitement et garde sa date.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub id: u64,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub check: bool,
+    /// Validée le (ms).
+    #[serde(default)]
+    pub validated_at: Option<i64>,
+}
+
+/// Champ à remplir (montant, numéro de dossier, lien…).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    pub id: u64,
+    pub label: String,
+    #[serde(default)]
+    pub value: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +77,39 @@ pub struct Task {
     /// Résumé sur plusieurs lignes (notes, étapes…), facultatif.
     #[serde(default)]
     pub summary: String,
+    /// En attente de : personne ou chose attendue.
+    #[serde(default)]
+    pub waiting_for: String,
+    /// Date de relance (ms) d'une tâche en attente.
+    #[serde(default)]
+    pub follow_up: Option<i64>,
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    #[serde(default)]
+    pub fields: Vec<Field>,
+    /// Éléments rattachés (mail, message, fichier, événement…).
+    #[serde(default)]
+    pub links: Vec<NoteLink>,
+    /// Note liée (identifiant de la note).
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+impl Task {
+    /// Étapes faites / total.
+    pub fn progress(&self) -> (usize, usize) {
+        (self.steps.iter().filter(|s| s.done).count(), self.steps.len())
+    }
+
+    /// Attente à relancer : date de relance passée, ou attente de plus de `WAITING_REMIND_DAYS`
+    /// sans date de relance.
+    pub fn overdue(&self, at: i64) -> bool {
+        self.status == Status::Waiting
+            && match self.follow_up {
+                Some(f) => day_of(f) <= day_of(at),
+                None => (at - self.since) / DAY_MS >= WAITING_REMIND_DAYS,
+            }
+    }
 }
 
 /// Rappel minuté d'une tâche.
@@ -76,6 +146,8 @@ pub struct Tasks {
 pub const TODO_REMIND_DAYS: i64 = 1;
 /// Une tâche en cours depuis plus longtemps est rappelée (jours).
 pub const DOING_REMIND_DAYS: i64 = 3;
+/// Une attente sans date de relance est rappelée après ce nombre de jours.
+pub const WAITING_REMIND_DAYS: i64 = 3;
 const DAY_MS: i64 = 86_400_000;
 
 fn path() -> Option<PathBuf> {
@@ -143,7 +215,20 @@ impl Tasks {
         }
         self.next_id = unique_id().max(self.next_id + 1);
         let n = now();
-        self.list.push(Task { id: self.next_id, title: title.to_string(), status: Status::Todo, created: n, since: n, summary: String::new() });
+        self.list.push(Task {
+            id: self.next_id,
+            title: title.to_string(),
+            status: Status::Todo,
+            created: n,
+            since: n,
+            summary: String::new(),
+            waiting_for: String::new(),
+            follow_up: None,
+            steps: Vec::new(),
+            fields: Vec::new(),
+            links: Vec::new(),
+            note: None,
+        });
         self.dirty = true;
         Some(self.next_id)
     }
@@ -202,6 +287,79 @@ impl Tasks {
         }
     }
 
+    /// Met une tâche en attente de `who`, relance facultative le `follow_up` (ms).
+    pub fn set_waiting(&mut self, id: u64, who: &str, follow_up: Option<i64>) {
+        self.set_status(id, Status::Waiting);
+        self.edit(id, |t| {
+            t.waiting_for = who.trim().to_string();
+            t.follow_up = follow_up;
+        });
+    }
+
+    /// Modifie une tâche (liste ou archives) ; enregistrée si elle a changé.
+    pub fn edit(&mut self, id: u64, f: impl FnOnce(&mut Task)) {
+        if let Some(t) = self.list.iter_mut().chain(self.archive.iter_mut()).find(|t| t.id == id) {
+            let before = serde_json::to_string(&*t).ok();
+            f(t);
+            if serde_json::to_string(&*t).ok() != before {
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn find(&self, id: u64) -> Option<&Task> {
+        self.list.iter().chain(self.archive.iter()).find(|t| t.id == id)
+    }
+
+    // --- Étapes, champs, éléments rattachés -------------------------------------------------
+
+    pub fn add_step(&mut self, id: u64, text: &str, check: bool) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.edit(id, |t| t.steps.push(Step { id: unique_id(), text, done: false, check, validated_at: None }));
+    }
+
+    /// Coche ou décoche une étape (une étape de validation garde la date de sa validation).
+    pub fn set_step_done(&mut self, id: u64, step: u64, done: bool) {
+        self.edit(id, |t| {
+            if let Some(s) = t.steps.iter_mut().find(|s| s.id == step) {
+                s.done = done;
+                s.validated_at = (done && s.check).then(now);
+            }
+        });
+    }
+
+    pub fn remove_step(&mut self, id: u64, step: u64) {
+        self.edit(id, |t| t.steps.retain(|s| s.id != step));
+    }
+
+    pub fn add_field(&mut self, id: u64, label: &str) {
+        let label = label.trim().to_string();
+        if label.is_empty() {
+            return;
+        }
+        self.edit(id, |t| t.fields.push(Field { id: unique_id(), label, value: String::new() }));
+    }
+
+    pub fn remove_field(&mut self, id: u64, field: u64) {
+        self.edit(id, |t| t.fields.retain(|f| f.id != field));
+    }
+
+    /// Rattache un élément (une seule fois).
+    pub fn add_link(&mut self, id: u64, link: NoteLink) {
+        self.edit(id, |t| {
+            if !t.links.iter().any(|l| l.key() == link.key()) {
+                t.links.push(link);
+            }
+        });
+    }
+
+    pub fn remove_link(&mut self, id: u64, key: &str) {
+        self.edit(id, |t| t.links.retain(|l| l.key() != key));
+    }
+
     pub fn rename(&mut self, id: u64, title: &str) {
         if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
             t.title = title.trim().to_string();
@@ -257,6 +415,7 @@ impl Tasks {
                 match t.status {
                     Status::Todo if day_of(t.since) < day_of(at) && days >= TODO_REMIND_DAYS - 1 => Some((t, days.max(1))),
                     Status::Doing if days >= DOING_REMIND_DAYS => Some((t, days)),
+                    Status::Waiting if t.overdue(at) => Some((t, days)),
                     _ => None,
                 }
             })
@@ -327,6 +486,37 @@ mod tests {
         // Anciennes tâches sans résumé : relues sans erreur.
         let old: Task = serde_json::from_str(r#"{"id":1,"title":"x","status":"Todo","created":0,"since":0}"#).unwrap();
         assert!(old.summary.is_empty());
+    }
+
+    #[test]
+    fn waiting_steps_fields_and_links() {
+        let mut t = Tasks::default();
+        let id = t.add_task("Devis").unwrap();
+        t.set_waiting(id, " Paul ", None);
+        assert_eq!(t.column(Status::Waiting).len(), 1);
+        assert_eq!(t.find(id).unwrap().waiting_for, "Paul");
+        assert!(!t.find(id).unwrap().overdue(now()));
+        assert!(t.find(id).unwrap().overdue(now() + 4 * DAY_MS), "attente trop longue");
+        t.add_step(id, "Envoyer", false);
+        t.add_step(id, "Validation direction", true);
+        t.add_step(id, "  ", false);
+        let steps: Vec<u64> = t.find(id).unwrap().steps.iter().map(|s| s.id).collect();
+        assert_eq!(steps.len(), 2);
+        t.set_step_done(id, steps[1], true);
+        let task = t.find(id).unwrap();
+        assert_eq!(task.progress(), (1, 2));
+        assert!(task.steps[1].validated_at.is_some());
+        t.add_field(id, "Montant");
+        let link = NoteLink::Mail { id: "m1".into(), subject: "Re".into(), from: "a".into() };
+        t.add_link(id, link.clone());
+        t.add_link(id, link);
+        assert_eq!(t.find(id).unwrap().links.len(), 1, "rattaché une seule fois");
+        // Relue telle quelle, et une ancienne tâche sans ces champs aussi.
+        let back: Tasks = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back.list[0].steps, t.list[0].steps);
+        assert_eq!(back.list[0].links.len(), 1);
+        let old: Task = serde_json::from_str(r#"{"id":1,"title":"x","status":"Doing","created":0,"since":0}"#).unwrap();
+        assert!(old.steps.is_empty() && old.note.is_none());
     }
 
     #[test]

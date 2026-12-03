@@ -3,7 +3,7 @@
 
 pub mod editor;
 pub mod inline;
-mod links;
+pub mod links;
 
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,8 @@ const COLUMN_W: f32 = 760.0;
 
 pub enum NotesAction {
     Chat(String),
-    Task,
+    /// Tâche liée (ouverte dans le tableau des tâches).
+    Task(u64),
     Event(CalEvent),
     Date(NaiveDate),
     Mail(String),
@@ -160,6 +161,40 @@ impl NotesState {
     /// Entrées pour la recherche globale : (id, titre, extrait, modifiée, protégée).
     pub fn entries(&self) -> Vec<(String, String, String, i64, bool)> {
         self.notes.iter().map(|n| (n.id.clone(), n.display_title(), inline::strip(&n.plain_text()), n.updated, n.protected)).collect()
+    }
+
+    /// Note liée à une tâche : la tâche est rattachée à la note (lien retour), enregistrée.
+    pub fn link_task(&mut self, note: &str, task: u64, title: &str) {
+        self.ensure_loaded();
+        let link = NoteLink::Task { id: task, title: title.to_string() };
+        if let Some(n) = self.notes.iter_mut().find(|n| n.id == note && !n.builtin)
+            && !n.links.iter().any(|l| l.key() == link.key())
+        {
+            n.links.push(link);
+            n.touch();
+            let _ = n.save();
+        }
+    }
+
+    /// Nouvelle note pour une tâche (même titre, tâche rattachée) ; renvoie son identifiant.
+    pub fn create_for_task(&mut self, task: u64, title: &str) -> String {
+        self.ensure_loaded();
+        let mut n = Note::new();
+        n.title = title.trim().to_string();
+        let id = n.id.clone();
+        if let Err(e) = n.save() {
+            self.notice = Some((tf!("Enregistrement impossible : {e}", "Could not save: {e}"), Instant::now()));
+        }
+        self.notes.insert(0, n);
+        self.link_task(&id, task, title);
+        id
+    }
+
+    /// Aperçu d'une note : (titre, début du texte, protégée). `None` : note supprimée.
+    pub fn preview(&self, id: &str) -> Option<(String, String, bool)> {
+        let n = self.notes.iter().find(|n| n.id == id)?;
+        let text: String = if n.protected { String::new() } else { inline::strip(&n.plain_text()).chars().take(220).collect() };
+        Some((n.display_title(), text, n.protected))
     }
 }
 
@@ -689,16 +724,16 @@ fn mention_action(note: &Note, key: &str) -> Option<NotesAction> {
     match kind {
         "date" => NaiveDate::parse_from_str(id, "%Y-%m-%d").ok().map(NotesAction::Date),
         "mail" => Some(NotesAction::Mail(id.to_string())),
-        "task" => Some(NotesAction::Task),
+        "task" => id.parse().ok().map(NotesAction::Task),
         "chat" => Some(NotesAction::Chat(id.split("/messages/").next().unwrap_or(id).to_string())),
         _ => None,
     }
 }
 
-fn link_action(l: &NoteLink) -> NotesAction {
+pub(crate) fn link_action(l: &NoteLink) -> NotesAction {
     match l {
         NoteLink::Chat { space, .. } => NotesAction::Chat(space.clone()),
-        NoteLink::Task { .. } => NotesAction::Task,
+        NoteLink::Task { id, .. } => NotesAction::Task(*id),
         NoteLink::Event { calendar, id, title, start } => {
             NotesAction::Event(CalEvent { id: id.clone(), calendar: calendar.clone(), title: title.clone(), start: *start, end: *start + 3_600_000, ..Default::default() })
         }
@@ -762,7 +797,7 @@ fn chip(ui: &mut egui::Ui, l: &NoteLink, edit: bool) -> (bool, bool) {
         NoteLink::Mail { .. } => t!("Ouvrir le mail", "Open the mail"),
         NoteLink::Drive { .. } => t!("Afficher dans Fichiers", "Show in Files"),
         NoteLink::Chat { .. } => t!("Ouvrir la conversation", "Open the conversation"),
-        NoteLink::Task { .. } => t!("Voir dans le Tableau de bord", "See in the Dashboard"),
+        NoteLink::Task { .. } => t!("Ouvrir dans le tableau des tâches", "Open in the task board"),
     };
     let resp = if sub.is_empty() { resp.on_hover_text(tip) } else { resp.on_hover_text(format!("{label}\n{sub}\n{tip}")) };
     (resp.clicked() && !del, del)

@@ -23,7 +23,13 @@ struct Kind {
 
 const KINDS: [Kind; 9] = [
     Kind { id: "note", emoji: "📝", name: ("Bloc-notes", "Notepad"), desc: ("Texte libre, propre à cet onglet", "Free text, specific to this tab"), many: true },
-    Kind { id: "tasks", emoji: "✅", name: ("Tâches", "Tasks"), desc: ("Kanban à faire / en cours / archivées", "To do / in progress / archived board"), many: false },
+    Kind {
+        id: "tasks",
+        emoji: "✅",
+        name: ("Tâches", "Tasks"),
+        desc: ("Galerie : en cours, en attente, à faire, en pause", "Gallery: in progress, waiting, to do, on hold"),
+        many: false,
+    },
     Kind { id: "reminders", emoji: "⏰", name: ("Rappels", "Reminders"), desc: ("Minuteurs et rappels à venir", "Upcoming timers and reminders"), many: false },
     Kind { id: "planning", emoji: "📅", name: ("Planning du jour", "Today's schedule"), desc: ("Événements de l'agenda aujourd'hui", "Today's calendar events"), many: false },
     Kind { id: "timeline", emoji: "🗓", name: ("Quadrillage", "Day grid"), desc: ("Un carré par jour de la période", "One square per day of the period"), many: false },
