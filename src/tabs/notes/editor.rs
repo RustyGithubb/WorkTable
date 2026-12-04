@@ -35,6 +35,11 @@ pub struct Ed {
     pub picker: Option<Pos2>,
     pub emoji_query: String,
     pub emoji_group: usize,
+    /// Blocs sélectionnés en entier (identifiants du bloc de départ et du bloc d'arrivée) :
+    /// glisser d'un bloc à l'autre, Maj + clic, ou Ctrl+A deux fois.
+    pub sel: Option<(u64, u64)>,
+    /// Bloc où le bouton de la souris a été enfoncé (glisser en cours).
+    drag_from: Option<u64>,
 }
 
 pub use super::links::Tab as LinkTab;
@@ -124,6 +129,8 @@ enum Op {
     Explode(usize),
     Slash(usize, Cmd),
     Insert(usize, Vec<(Kind, String)>),
+    /// Suppression des blocs sélectionnés (bornes incluses).
+    RemoveRange(usize, usize),
 }
 
 /// Rendu (et édition si `edit`) du corps de la note. Renvoie un lien cliqué.
@@ -136,6 +143,9 @@ pub fn body(ui: &mut egui::Ui, note: &mut Note, ed: &mut Ed, edit: bool) -> Opti
     let width = ui.available_width();
     let single = note.blocks.len() == 1;
     let mut number = 0usize;
+    let left = ui.cursor().left();
+    // Étendue verticale de chaque bloc (sélection de plusieurs blocs).
+    let mut spans: Vec<(f32, f32)> = Vec::with_capacity(note.blocks.len());
 
     for i in 0..note.blocks.len() {
         let kind = note.blocks[i].kind;
@@ -147,6 +157,7 @@ pub fn body(ui: &mut egui::Ui, note: &mut Note, ed: &mut Ed, edit: bool) -> Opti
             _ => 1.0,
         };
         ui.add_space(top);
+        let block_top = ui.cursor().top();
         match kind {
             Kind::Divider => {
                 let (r, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
@@ -250,7 +261,9 @@ pub fn body(ui: &mut egui::Ui, note: &mut Note, ed: &mut Ed, edit: bool) -> Opti
                 }
             }
         }
+        spans.push((block_top, ui.min_rect().bottom().max(block_top)));
     }
+    block_selection(ui, note, ed, &spans, (left, left + width), edit, &mut ops);
 
     // Clic sous le texte : curseur à la fin (nouveau paragraphe si le dernier n'est pas du texte).
     if edit {
@@ -292,6 +305,92 @@ pub fn body(ui: &mut egui::Ui, note: &mut Note, ed: &mut Ed, edit: bool) -> Opti
         note.touch();
     }
     clicked_link
+}
+
+/// Sélection de blocs entiers, au-delà d'un seul paragraphe : glisser d'un bloc à l'autre,
+/// Maj + clic, Ctrl+A deux fois. Blocs surlignés ; Ctrl+C copie en Markdown, Ctrl+X coupe,
+/// Suppr / Retour arrière supprime (en édition), Échap ou un clic annule.
+fn block_selection(ui: &mut egui::Ui, note: &Note, ed: &mut Ed, spans: &[(f32, f32)], x: (f32, f32), edit: bool, ops: &mut Vec<Op>) {
+    let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return };
+    let ctx = ui.ctx().clone();
+    let idx_of = |id: u64| note.blocks.iter().position(|b| b.id == id);
+    let block_at = |y: f32| spans.iter().position(|(_, b)| y <= *b).unwrap_or(spans.len() - 1);
+    // Partie visible du corps seulement (note défilée : l'en-tête au-dessus n'en fait pas partie).
+    let area = Rect::from_x_y_ranges(x.0..=x.1, first.0..=last.1).intersect(ui.clip_rect());
+    let (pressed, down, shift, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.modifiers.shift, i.pointer.interact_pos()));
+
+    // Clic dans le corps de la note (pas dans un menu par-dessus) : nouvelle sélection, ou
+    // extension jusqu'au bloc cliqué avec Maj.
+    if pressed
+        && let Some(p) = pos
+        && area.contains(p)
+        && ctx.layer_id_at(p) == Some(ui.layer_id())
+    {
+        let i = block_at(p.y);
+        let anchor = if shift { ed.cursor.and_then(|c| idx_of(c.0)).or_else(|| ed.sel.and_then(|s| idx_of(s.0))) } else { None };
+        match anchor {
+            Some(a) if a != i => {
+                ed.sel = Some((note.blocks[a].id, note.blocks[i].id));
+                ed.drag_from = None;
+            }
+            _ => {
+                ed.sel = None;
+                ed.drag_from = Some(note.blocks[i].id);
+            }
+        }
+    }
+    if !down {
+        ed.drag_from = None;
+    }
+    // Glisser : dès que le pointeur quitte le bloc de départ, les blocs entiers sont sélectionnés.
+    if let (Some(from), Some(p), true) = (ed.drag_from.and_then(idx_of), pos, down) {
+        let i = block_at(p.y.clamp(area.top(), area.bottom()));
+        // Retour dans le bloc de départ : plus de sélection de blocs.
+        ed.sel = (i != from).then(|| (note.blocks[from].id, note.blocks[i].id));
+    }
+
+    let all = |ed: &mut Ed| {
+        if let (Some(a), Some(b)) = (note.blocks.first(), note.blocks.last()) {
+            ed.sel = Some((a.id, b.id));
+            ed.drag_from = None;
+        }
+    };
+    let Some((a, b)) = ed.sel.and_then(|(a, b)| Some((idx_of(a)?, idx_of(b)?))) else {
+        ed.sel = None;
+        // Ctrl+A sans champ actif : toute la note.
+        if ctx.memory(|m| m.focused().is_none()) && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+            all(ed);
+        }
+        return;
+    };
+    let (lo, hi) = (a.min(b), a.max(b));
+    // Plus de curseur texte dans les blocs pendant une sélection de blocs (la frappe ne remplace
+    // rien). Un autre champ qui prend la main (titre, recherche…) met fin à la sélection : ses
+    // touches (Retour arrière, Suppr) ne doivent pas supprimer de blocs.
+    if let Some(f) = ctx.memory(|m| m.focused()) {
+        if note.blocks.iter().any(|b| block_id(&note.id, b.id) == f) {
+            ctx.memory_mut(|m| m.surrender_focus(f));
+        } else {
+            ed.sel = None;
+            return;
+        }
+    }
+    let r = Rect::from_x_y_ranges((x.0 - 6.0)..=(x.1 + 6.0), (spans[lo].0 - 2.0)..=(spans[hi].1 + 2.0));
+    ui.painter().rect_filled(r, CornerRadius::same(6), theme::LINK().gamma_multiply(0.16));
+
+    let (copy, cut) = ui.input(|i| (i.events.iter().any(|e| matches!(e, egui::Event::Copy)), i.events.iter().any(|e| matches!(e, egui::Event::Cut))));
+    if copy || cut {
+        ctx.copy_text(notes_store::blocks_markdown(&note.blocks[lo..=hi]));
+    }
+    let delete = edit && (cut || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete) || i.consume_key(Modifiers::NONE, Key::Backspace)));
+    if delete {
+        ops.push(Op::RemoveRange(lo, hi));
+        ed.sel = None;
+    } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        ed.sel = None;
+    } else if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+        all(ed);
+    }
 }
 
 /// Bouton « × » dessiné par-dessus un bloc (sans réserver de place dans la mise en page).
@@ -392,6 +491,16 @@ fn text_block(
         let cur = TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range()).map(|r| (r.primary.index.0, r.secondary.index.0));
         if let Some((a, b)) = cur {
             let (lo, hi) = (a.min(b), a.max(b));
+            // Ctrl+A alors que tout le bloc est déjà sélectionné : toute la note.
+            // (Note d'un seul bloc : la sélection du texte suffit, la frappe la remplace.)
+            if lo == 0
+                && hi == len
+                && note.blocks.len() > 1
+                && let (Some(f), Some(l)) = (note.blocks.first(), note.blocks.last())
+                && ui.input_mut(|inp| inp.consume_key(Modifiers::COMMAND, Key::A))
+            {
+                ed.sel = Some((f.id, l.id));
+            }
             let enter = ui.input_mut(|inp| {
                 !inp.modifiers.command && !inp.modifiers.alt && inp.consume_key(Modifiers::NONE, Key::Enter)
                     || (inp.modifiers.shift && inp.consume_key(Modifiers::SHIFT, Key::Enter))
@@ -796,9 +905,28 @@ pub fn link(text: &mut String, lo: usize, hi: usize) -> (usize, usize) {
 }
 
 fn apply(note: &mut Note, ed: &mut Ed, ops: Vec<Op>) {
+    // Toute opération sur les blocs met fin à la sélection de blocs.
+    if !ops.is_empty() {
+        ed.sel = None;
+    }
     // Une seule opération structurelle par image (les indices changent ensuite).
     for op in ops.into_iter().take(1) {
         match op {
+            Op::RemoveRange(lo, hi) => {
+                let hi = hi.min(note.blocks.len().saturating_sub(1));
+                if lo <= hi && lo < note.blocks.len() {
+                    note.blocks.drain(lo..=hi);
+                }
+                if note.blocks.is_empty() {
+                    let nb = note.block(Kind::Text, "");
+                    note.blocks.push(nb);
+                }
+                // Curseur sur le bloc qui prend la place (s'il s'écrit).
+                let b = &note.blocks[lo.min(note.blocks.len() - 1)];
+                if !matches!(b.kind, Kind::Divider | Kind::Image) {
+                    ed.focus = Some((b.id, 0, 0));
+                }
+            }
             Op::Split(i, at) => {
                 let b = &note.blocks[i];
                 let kind = b.kind;

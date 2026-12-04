@@ -321,31 +321,7 @@ impl Note {
     // --- Markdown ----------------------------------------------------------------------
 
     pub fn to_markdown(&self) -> String {
-        let mut out = String::new();
-        let mut n = 0;
-        for b in &self.blocks {
-            if b.kind == Kind::Numbered {
-                n += 1;
-            } else {
-                n = 0;
-            }
-            let line = match b.kind {
-                Kind::Text => b.text.clone(),
-                Kind::H1 => format!("# {}", b.text),
-                Kind::H2 => format!("## {}", b.text),
-                Kind::H3 => format!("### {}", b.text),
-                Kind::Bullet => format!("- {}", b.text),
-                Kind::Numbered => format!("{n}. {}", b.text),
-                Kind::Todo(done) => format!("- [{}] {}", if done { "x" } else { " " }, b.text),
-                Kind::Quote => format!("> {}", b.text),
-                Kind::Code => format!("```\n{}\n```", b.text),
-                Kind::Divider => "---".into(),
-                Kind::Image => format!("![]({})", b.text.replace(' ', "%20")),
-            };
-            out.push_str(&line);
-            out.push('\n');
-        }
-        out
+        blocks_markdown(&self.blocks)
     }
 
     pub fn set_markdown(&mut self, md: &str) {
@@ -676,6 +652,35 @@ pub(crate) fn decrypt(key: &[u8; 32], nonce: &[u8], data: &[u8]) -> Result<Vec<u
 
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     crate::paths::write_atomic(path, bytes).map_err(|e| e.to_string())
+}
+
+/// Markdown d'une suite de blocs (note entière, ou blocs sélectionnés à copier).
+pub fn blocks_markdown(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for b in blocks {
+        if b.kind == Kind::Numbered {
+            n += 1;
+        } else {
+            n = 0;
+        }
+        let line = match b.kind {
+            Kind::Text => b.text.clone(),
+            Kind::H1 => format!("# {}", b.text),
+            Kind::H2 => format!("## {}", b.text),
+            Kind::H3 => format!("### {}", b.text),
+            Kind::Bullet => format!("- {}", b.text),
+            Kind::Numbered => format!("{n}. {}", b.text),
+            Kind::Todo(done) => format!("- [{}] {}", if done { "x" } else { " " }, b.text),
+            Kind::Quote => format!("> {}", b.text),
+            Kind::Code => format!("```\n{}\n```", b.text),
+            Kind::Divider => "---".into(),
+            Kind::Image => format!("![]({})", b.text.replace(' ', "%20")),
+        };
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
 }
 
 #[cfg(test)]

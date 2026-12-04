@@ -5,6 +5,12 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.2
+
+### Ajouté
+- Notes : sélection de plusieurs paragraphes, ou de toute la note, pour la copier. Glisser d'un bloc à l'autre, Maj + clic, ou Ctrl+A deux fois (une fois le bloc, une deuxième fois toute la note). Les blocs sélectionnés sont surlignés.
+- Notes : avec des blocs sélectionnés, Ctrl+C copie en Markdown (titres, listes, cases, citations, code), Ctrl+X coupe, Suppr ou Retour arrière supprime, Échap annule. Fonctionne aussi sur une note en lecture seule (copie uniquement).
+
 ## 0.7.1
 
 ### Ajouté
