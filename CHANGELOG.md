@@ -5,6 +5,16 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.3
+
+### Ajouté
+- Linux : WorkTable s'installe désormais avec un simple script, sans droits administrateur (prévu pour Rocky Linux 10). Une archive d'installation est publiée avec chaque version. WorkTable apparaît dans le menu des applications, avec son icône.
+- Linux : la mise à jour automatique est disponible depuis Réglages › Général, comme sous Windows.
+- Linux : les identifiants du compte NAS et du compte Google sont gardés dans le trousseau du système (GNOME Keyring ou KWallet). Ils restent en place après un redémarrage.
+
+### Corrigé
+- Mise à jour : le fichier téléchargé est enregistré dans un dossier privé à WorkTable, pour plus de sécurité.
+
 ## 0.7.2
 
 ### Ajouté

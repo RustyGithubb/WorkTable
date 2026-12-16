@@ -3,11 +3,12 @@
 //! - Au lancement, l'app interroge la dernière version publiée (`releases/latest`) du dépôt
 //!   indiqué dans `Cargo.toml` (`repository`). Si elle est plus récente, une pastille apparaît
 //!   sur le bouton Réglages.
-//! - « Installer » télécharge l'archive Windows produite par `dist`
-//!   (`worktable-x86_64-pc-windows-msvc.zip`), vérifie son empreinte SHA-256 (fichier `.sha256`
-//!   publié à côté), en extrait `worktable.exe` et remplace l'exécutable en cours. La nouvelle
-//!   version démarre au prochain lancement (bouton « Redémarrer »).
-//! - Les données de l'utilisateur (`%APPDATA%\WorkTable`) ne sont jamais touchées.
+//! - « Installer » télécharge l'archive de la plateforme produite par `dist`
+//!   (`worktable-x86_64-pc-windows-msvc.zip` sous Windows, `worktable-x86_64-unknown-linux-gnu.tar.gz`
+//!   sous Linux), vérifie son empreinte SHA-256 (fichier `.sha256` publié à côté), en extrait
+//!   l'exécutable et remplace celui en cours. La nouvelle version démarre au prochain lancement
+//!   (bouton « Redémarrer »).
+//! - Les données de l'utilisateur (`%APPDATA%\WorkTable`, `~/.local/share/WorkTable`) ne sont jamais touchées.
 //!
 //! Le dépôt doit être **public** : sans jeton, GitHub répond « introuvable » pour un dépôt privé.
 
@@ -17,10 +18,16 @@ use std::time::Duration;
 
 use eframe::egui;
 
-/// Archive publiée pour cette plateforme (seul Windows sait s'installer depuis l'app).
+/// Archive publiée pour cette plateforme (Windows et Linux savent s'installer depuis l'app).
+#[cfg(not(target_os = "linux"))]
 const ASSET: &str = "worktable-x86_64-pc-windows-msvc.zip";
+#[cfg(target_os = "linux")]
+const ASSET: &str = "worktable-x86_64-unknown-linux-gnu.tar.gz";
 /// Nom de l'exécutable dans l'archive.
+#[cfg(not(target_os = "linux"))]
 const EXE: &str = "worktable.exe";
+#[cfg(target_os = "linux")]
+const EXE: &str = "worktable";
 
 /// Version publiée sur GitHub.
 #[derive(Clone, Debug)]
@@ -118,8 +125,8 @@ impl Updater {
 
 /// L'installation depuis l'app est-elle possible ici ? Sinon, la raison.
 pub fn install_blocker() -> Option<&'static str> {
-    if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Some(t!("Installation automatique disponible sous Windows uniquement.", "Automatic install is only available on Windows."));
+    if !cfg!(all(any(windows, target_os = "linux"), target_arch = "x86_64")) {
+        return Some(t!("Installation automatique disponible sous Windows et Linux uniquement.", "Automatic install is only available on Windows and Linux."));
     }
     if crate::paths::mode() == crate::paths::Mode::Development {
         return Some(t!("En développement (cargo run), l'exécutable n'est pas remplacé.", "In development (cargo run), the executable is not replaced."));
@@ -137,6 +144,9 @@ pub fn restart_after_update(ctx: &egui::Context) {
 /// Relance l'application (nouvel exécutable) puis ferme celle-ci.
 pub fn restart(ctx: &egui::Context) {
     if let Ok(exe) = std::env::current_exe() {
+        // Linux : une fois l'exécutable remplacé, le chemin de l'ancien finit par « (deleted) ».
+        #[cfg(target_os = "linux")]
+        let exe = std::path::PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
         // La nouvelle instance attend que celle-ci soit fermée (instance unique).
         let _ = std::process::Command::new(exe).arg(crate::background::AFTER_UPDATE).spawn();
     }
@@ -195,7 +205,7 @@ fn download_and_replace(r: &Release) -> Result<(), String> {
     if let Some(why) = install_blocker() {
         return Err(why.into());
     }
-    let url = r.archive.as_deref().ok_or_else(|| tf!("La version {} ne contient pas d'archive Windows.", "Release {} has no Windows archive.", r.version))?;
+    let url = r.archive.as_deref().ok_or_else(|| tf!("La version {} ne contient pas d'archive pour ce système.", "Release {} has no archive for this system.", r.version))?;
     // Empreinte obligatoire : sans elle, impossible de vérifier l'archive, on n'installe pas.
     let sum_url = r.checksum.as_deref().ok_or_else(|| {
         tf!(
@@ -204,30 +214,48 @@ fn download_and_replace(r: &Release) -> Result<(), String> {
             r.version
         )
     })?;
-    let zip = download(url)?;
+    let archive = download(url)?;
     let expected = String::from_utf8_lossy(&download(sum_url)?).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
-    if expected.len() != 64 || sha256_hex(&zip) != expected {
+    if expected.len() != 64 || sha256_hex(&archive) != expected {
         return Err(t!("Archive corrompue (empreinte SHA-256 différente) : rien n'a été modifié.", "Corrupted archive (SHA-256 mismatch): nothing was changed.").into());
     }
-    let exe = extract_exe(&zip)?;
-    let tmp = std::env::temp_dir().join(format!("worktable-{}.exe", r.version));
+    let exe = extract_exe(&archive)?;
+    // Dossier temporaire neuf et propre à ce processus : `create_dir` échoue s'il existe déjà
+    // (lien ou fichier posé par un autre utilisateur dans le /tmp partagé), rien n'est suivi.
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("worktable-update-{}-{nonce}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("worktable-{}{}", r.version, if cfg!(windows) { ".exe" } else { "" }));
     std::fs::write(&tmp, &exe).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
     let result = self_replace::self_replace(&tmp).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
-            t!(
-                "Accès refusé : l'app est installée pour tous les utilisateurs. Relancez l'installeur de la nouvelle version.",
-                "Access denied: the app is installed for all users. Run the new version's installer instead."
-            )
+            if cfg!(windows) {
+                t!(
+                    "Accès refusé : l'app est installée pour tous les utilisateurs. Relancez l'installeur de la nouvelle version.",
+                    "Access denied: the app is installed for all users. Run the new version's installer instead."
+                )
+            } else {
+                t!(
+                    "Accès refusé : dossier de l'app non modifiable. Lancez install-linux.sh de la nouvelle version.",
+                    "Access denied: the app's folder is read-only. Run the new version's install-linux.sh instead."
+                )
+            }
             .to_string()
         } else {
             tf!("Remplacement impossible : {e}", "Could not replace the app: {e}")
         }
     });
-    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_dir_all(&dir);
     result
 }
 
 /// `worktable.exe`, à la racine de l'archive ou dans un sous-dossier.
+#[cfg(not(target_os = "linux"))]
 fn extract_exe(zip: &[u8]) -> Result<Vec<u8>, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
     for i in 0..archive.len() {
@@ -235,6 +263,22 @@ fn extract_exe(zip: &[u8]) -> Result<Vec<u8>, String> {
         let full = f.name().map(|n| n.to_string()).unwrap_or_default();
         let name = full.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
         if f.is_file() && name == EXE {
+            let mut bytes = Vec::with_capacity(f.size() as usize);
+            f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            return Ok(bytes);
+        }
+    }
+    Err(tf!("{EXE} absent de l'archive.", "{EXE} missing from the archive."))
+}
+
+/// `worktable`, à la racine de l'archive .tar.gz ou dans un sous-dossier.
+#[cfg(target_os = "linux")]
+fn extract_exe(tar_gz: &[u8]) -> Result<Vec<u8>, String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tar_gz));
+    for entry in archive.entries().map_err(|e| e.to_string())? {
+        let mut f = entry.map_err(|e| e.to_string())?;
+        let is_exe = f.header().entry_type().is_file() && f.path().ok().and_then(|p| p.file_name().map(|n| n == EXE)).unwrap_or(false);
+        if is_exe {
             let mut bytes = Vec::with_capacity(f.size() as usize);
             f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
             return Ok(bytes);
@@ -262,7 +306,6 @@ fn is_newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn compares_versions() {
@@ -294,8 +337,10 @@ mod tests {
         assert_eq!(r.checksum.as_deref(), Some("https://x/a.zip.sha256"));
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn extracts_exe_from_zip() {
+        use std::io::Write;
         let mut buf = std::io::Cursor::new(Vec::new());
         {
             let mut w = zip::ZipWriter::new(&mut buf);
@@ -307,6 +352,27 @@ mod tests {
             w.finish().unwrap();
         }
         assert_eq!(extract_exe(buf.get_ref()).unwrap(), b"MZ binaire");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn extracts_exe_from_tar_gz() {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        {
+            let mut w = tar::Builder::new(&mut gz);
+            let mut add = |path: &str, data: &[u8]| {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(data.len() as u64);
+                h.set_mode(0o755);
+                h.set_cksum();
+                w.append_data(&mut h, path, data).unwrap();
+            };
+            add("worktable-x86_64-unknown-linux-gnu/README.md", b"doc");
+            add("worktable-x86_64-unknown-linux-gnu/worktable", b"\x7fELF binaire");
+            w.finish().unwrap();
+        }
+        let bytes = gz.finish().unwrap();
+        assert_eq!(extract_exe(&bytes).unwrap(), b"\x7fELF binaire");
     }
 
     #[test]

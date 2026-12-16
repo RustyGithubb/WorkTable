@@ -1,7 +1,7 @@
 # Vérifications à chaque push sur main et à chaque pull request :
 # mise en forme, lints (avertissements = erreurs), tests, et compilation avec la version
 # minimale de Rust annoncée dans Cargo.toml (`rust-version`).
-# Sous Windows, comme l'app distribuée.
+# Sous Windows et Linux (Ubuntu 22.04, comme la release Linux), comme l'app distribuée.
 name: CI
 
 on:
@@ -37,6 +37,34 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: cargo check --all-targets
+
+  check-linux:
+    name: Clippy, tests (Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dépendances système (libdbus pour keyring)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+
+  msrv-linux:
+    name: Rust minimal (1.95, Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dépendances système (libdbus pour keyring)
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - uses: dtolnay/rust-toolchain@1.95
       - uses: Swatinem/rust-cache@v2
       - name: Compilation

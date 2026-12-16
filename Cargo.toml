@@ -1,6 +1,6 @@
 [package]
 name = "worktable"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2024"
 # Version minimale de Rust : imposée par egui / eframe 0.37 (le code lui-même demande 1.88,
 # pour les chaînes `if let … && let …`). Vérifiée par la CI (.github/workflows/ci.yml).
@@ -26,7 +26,8 @@ emojis = "0.9.1"
 getrandom = "0.4.3"
 html2text = "0.17.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+# Coffre du système : une feature par plateforme (voir les sections [target] plus bas).
+keyring = "3"
 lettre = { version = "0.11.23", default-features = false, features = ["builder"] }
 open = "5.4.4"
 rfd = "0.17.2"
@@ -51,6 +52,17 @@ nas-proto = { git = "https://github.com/RustyGithubb/NAS" }
 # Bordure de la fenêtre du bandeau de notification, sons, langue de Windows, protection de clé (DPAPI),
 # arrière-plan (fenêtre cachée, raccourci global, instance unique).
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Secrets persistants (Secret Service : GNOME Keyring, KWallet) avec cache dans le trousseau du noyau.
+# Compilation : libdbus (dbus-devel sous Rocky, libdbus-1-dev sous Ubuntu).
+keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-rust"] }
+# Mise à jour automatique : archive .tar.gz de la release Linux.
+tar = "0.4"
 
 [build-dependencies]
 # Icône du fichier .exe (Explorateur Windows), à partir de assets/logo.ico.
