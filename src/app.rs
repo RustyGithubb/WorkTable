@@ -524,6 +524,7 @@ impl eframe::App for WorkTableApp {
         crate::spell::configure(!self.prefs.spell_off, !self.prefs.spell_no_fr, !self.prefs.spell_no_en);
         crate::liquid::set_settings(ui.ctx(), self.prefs.animation);
         crate::titlebar::apply_system_frame(ui.ctx(), self.prefs.system_frame);
+        crate::titlebar::set_mac_style(self.prefs.window_style == crate::prefs::WindowStyle::MacCustom);
         // Visionneuse d'images (avant les onglets : elle prend Échap pour elle).
         crate::lightbox::show(ui.ctx());
 
@@ -654,16 +655,15 @@ impl eframe::App for WorkTableApp {
         // 1. L'onglet ouvert occupe toute la fenêtre.
         //    La marge gauche réserve la place de la barre flottante pour garder le contenu lisible.
         let mut out = TabOut::default();
-        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG()).inner_margin(Margin { left: theme::CONTENT_LEFT_INSET, right: 32, top: 36, bottom: 32 })).show(
-            ui,
-            |ui| {
-                if self.is_detached(self.current) {
-                    self.detached_placeholder(ui, self.current);
-                } else {
-                    out = self.tab_ui(ui, self.current);
-                }
-            },
-        );
+        // Coins arrondis et contour en style de fenêtre macOS Custom.
+        let bg = egui::Frame::new().fill(theme::BG()).corner_radius(crate::titlebar::window_corner(ui.ctx())).stroke(crate::titlebar::window_stroke(ui.ctx()));
+        egui::CentralPanel::no_frame().frame(bg.inner_margin(Margin { left: theme::CONTENT_LEFT_INSET, right: 32, top: 36, bottom: 32 })).show(ui, |ui| {
+            if self.is_detached(self.current) {
+                self.detached_placeholder(ui, self.current);
+            } else {
+                out = self.tab_ui(ui, self.current);
+            }
+        });
         self.apply_tab_out(out);
 
         // Liens entre onglets : écrire sur Chat depuis l'annuaire, un mail depuis Chat.
@@ -1073,7 +1073,8 @@ impl WorkTableApp {
                 // Image ouverte depuis cette fenêtre : la visionneuse s'affiche ici.
                 crate::lightbox::show(&ctx);
                 let margin = Margin { left: 32, right: 32, top: (crate::titlebar::HEIGHT + 6.0) as i8, bottom: 32 };
-                egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(theme::BG()).inner_margin(margin)).show(ui, |ui| {
+                let bg = egui::Frame::new().fill(theme::BG()).corner_radius(crate::titlebar::window_corner(&ctx)).stroke(crate::titlebar::window_stroke(&ctx));
+                egui::CentralPanel::no_frame().frame(bg.inner_margin(margin)).show(ui, |ui| {
                     // Espace propre à cette fenêtre : défilement, tailles et replis séparés des
                     // autres fenêtres du même onglet.
                     // Règle d'or : la fenêtre dessine l'onglet avec SA vue (navigation, réglages

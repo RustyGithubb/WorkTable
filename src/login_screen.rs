@@ -91,6 +91,7 @@ impl Gate {
         theme::set_fonts(ctx, &prefs.fonts);
         theme::set_theme(ctx, prefs.theme);
         crate::titlebar::apply_system_frame(ctx, prefs.system_frame);
+        crate::titlebar::set_mac_style(prefs.window_style == crate::prefs::WindowStyle::MacCustom);
         crate::sync::set_ctx(ctx);
         let account = crate::sync::Account::load();
         let mut gate = Gate {
@@ -420,7 +421,7 @@ impl Gate {
                     ui.painter().image(t.id(), screen, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE.gamma_multiply(alpha));
                 }
                 None => {
-                    ui.painter().rect_filled(screen, CornerRadius::ZERO, theme::BG().gamma_multiply(alpha));
+                    ui.painter().rect_filled(screen, crate::titlebar::window_corner(ctx), theme::BG().gamma_multiply(alpha));
                 }
             }
             if label > 0.0 {
@@ -487,7 +488,7 @@ impl App for Gate {
             return;
         }
         // Avant la connexion : fond uni, rien de chargé.
-        ui.painter().rect_filled(screen, CornerRadius::ZERO, theme::BG());
+        ui.painter().rect(screen, crate::titlebar::window_corner(&ctx), theme::BG(), crate::titlebar::window_stroke(&ctx), egui::StrokeKind::Inside);
         crate::titlebar::show(&ctx, screen);
         match self.stage {
             Stage::Login => self.login_ui(&ctx, ui),

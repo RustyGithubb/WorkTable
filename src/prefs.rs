@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Style de la barre de titre dessinée par l'app (sans « Fusionner avec le système »).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
+pub enum WindowStyle {
+    /// Boutons rectangulaires à droite, coins carrés.
+    #[default]
+    Windows,
+    /// Façon Entraille (thème Linux) : pastilles de couleur, coins arrondis.
+    MacCustom,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
 pub enum Curve {
     Linear,
@@ -219,6 +229,8 @@ pub struct Prefs {
     /// « Fusionner avec le système » : cadre de fenêtre du système (coins arrondis, boutons
     /// réduire / agrandir / fermer) au lieu de la barre de titre de l'app.
     pub system_frame: bool,
+    /// Style de la barre de titre de l'app quand `system_frame` est désactivé.
+    pub window_style: WindowStyle,
     pub notif_event_minutes: u32,
     /// Langue de l'interface (celle du système par défaut).
     pub language: crate::i18n::Language,
