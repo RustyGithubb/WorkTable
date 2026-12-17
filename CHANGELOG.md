@@ -5,6 +5,15 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.4
+
+### Ajouté
+- Réglages › Apparence : option « Fusionner avec le système ». La fenêtre prend le cadre du système (coins arrondis, boutons réduire, agrandir et fermer, déplacement et redimensionnement). Elle s'applique sans redémarrage, fenêtres détachées comprises. Les boutons de l'app (détacher, épingle) restent à droite.
+- Réglages › Apparence : choix du « Style de fenêtre », Windows (barre actuelle, par défaut) ou macOS Custom, repris du thème Linux Entraille. Trois pastilles rondes orange, verte et rouge à droite, avec leurs symboles au survol. La pastille survolée s'assombrit, et les pastilles deviennent grises quand la fenêtre est inactive. Les fenêtres ont des coins arrondis et un fin contour, sauf quand elles sont agrandies. Option grisée quand « Fusionner avec le système » est cochée.
+
+### Changé
+- Linux : WorkTable démarre désormais en X11 (via XWayland sous Wayland) pour une saisie au clavier et des clics plus fiables. Pour garder Wayland, lancer l'app avec la variable WORKTABLE_WAYLAND=1.
+
 ## 0.7.3
 
 ### Ajouté

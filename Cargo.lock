@@ -5441,7 +5441,7 @@ dependencies = [
 
 [[package]]
 name = "worktable"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -5477,6 +5477,7 @@ dependencies = [
  "urlencoding",
  "webbrowser",
  "windows-sys 0.59.0",
+ "winit",
  "winresource",
  "zip",
 ]
