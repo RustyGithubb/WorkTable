@@ -777,6 +777,10 @@ fn themes(ui: &mut egui::Ui, prefs: &mut Prefs) {
         if ui.checkbox(&mut clock, t!("Heure en haut à droite (un clic dessus la masque)", "Clock at the top right (click it to hide it)")).changed() {
             prefs.clock_hidden = !clock;
         }
+        ui.checkbox(
+            &mut prefs.system_frame,
+            t!("Fusionner avec le système (cadre, coins arrondis et boutons de fenêtre du système)", "Blend in with the system (system window frame, rounded corners and buttons)"),
+        );
         ui.add_space(10.0);
         let gap = 10.0;
         let cols = 3;

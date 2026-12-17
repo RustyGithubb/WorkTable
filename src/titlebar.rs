@@ -2,6 +2,10 @@
 //! haut pour déplacer la fenêtre (double-clic : agrandir / restaurer), boutons réduire,
 //! agrandir et fermer en haut à droite, bords pour redimensionner.
 //!
+//! Option « Fusionner avec le système » (Réglages › Apparence) : la fenêtre reprend le cadre du
+//! système (coins arrondis, boutons, déplacement, redimensionnement) ; la bande ne garde alors que
+//! les boutons propres à l'app (détacher, épingle), calés à droite.
+//!
 //! Trois variantes, même dessin :
 //! - [`show`] : fenêtre principale ;
 //! - [`show_with_detach`] : fenêtre principale + bouton « Ouvrir dans une fenêtre » (onglet ouvert) ;
@@ -10,7 +14,36 @@
 use eframe::egui::viewport::ResizeDirection;
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, ViewportCommand, vec2};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::theme;
+
+/// Cadre du système actif (option « Fusionner avec le système »).
+static SYSTEM_FRAME: AtomicBool = AtomicBool::new(false);
+
+/// Cadre du système demandé pour les fenêtres de l'app.
+pub fn system_frame() -> bool {
+    SYSTEM_FRAME.load(Ordering::Relaxed)
+}
+
+/// Applique l'option « Fusionner avec le système » à la fenêtre principale (sans effet si rien
+/// ne change). Les fenêtres détachées suivent via [`sync_system_frame`].
+pub fn apply_system_frame(ctx: &egui::Context, on: bool) {
+    if SYSTEM_FRAME.swap(on, Ordering::Relaxed) != on {
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(on));
+    }
+}
+
+/// Fenêtre détachée (dans sa propre image) : reprend le cadre demandé quand l'option change
+/// alors qu'elle est ouverte (son cadre n'est sinon donné qu'à sa création).
+pub fn sync_system_frame(ctx: &egui::Context) {
+    let on = system_frame();
+    let id = egui::Id::unique(("wt_system_frame", ctx.viewport_id()));
+    if ctx.data(|d| d.get_temp::<bool>(id)) != Some(on) {
+        ctx.data_mut(|d| d.insert_temp(id, on));
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(on));
+    }
+}
 
 /// Hauteur de la bande de déplacement.
 pub const HEIGHT: f32 = 32.0;
@@ -58,9 +91,12 @@ pub fn show_float(ctx: &egui::Context, window: Rect, title: &str, on_top: &mut b
 fn show_inner(ctx: &egui::Context, window: Rect, mut extra: Extra) {
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
     let floating = matches!(extra, Extra::Float { .. });
+    let system = system_frame();
     egui::Area::new(egui::Id::unique("wt_titlebar")).order(egui::Order::Foreground).fixed_pos(window.min).show(ctx, |ui| {
         let bar = Rect::from_min_size(window.min, vec2(window.width(), HEIGHT));
-        let buttons = Rect::from_min_max(Pos2::new(bar.right() - 3.0 * BUTTON_W, bar.top()), bar.max);
+        // Cadre du système : ses boutons remplacent les nôtres, les boutons de l'app passent à droite.
+        let own = if system { 0.0 } else { 3.0 * BUTTON_W };
+        let buttons = Rect::from_min_max(Pos2::new(bar.right() - own, bar.top()), bar.max);
         let extra_w = if matches!(extra, Extra::None) { 0.0 } else { BUTTON_W };
         let extra_rect = Rect::from_min_size(Pos2::new(buttons.left() - BUTTON_W, bar.top()), vec2(BUTTON_W, HEIGHT));
         match &mut extra {
@@ -78,7 +114,10 @@ fn show_inner(ctx: &egui::Context, window: Rect, mut extra: Extra) {
                 }
             }
             Extra::Float { title, on_top } => {
-                ui.painter().text(Pos2::new(bar.left() + 14.0, bar.center().y), egui::Align2::LEFT_CENTER, *title, egui::FontId::proportional(12.5), theme::TEXT_MUTED());
+                // Cadre du système : le titre y est déjà.
+                if !system {
+                    ui.painter().text(Pos2::new(bar.left() + 14.0, bar.center().y), egui::Align2::LEFT_CENTER, *title, egui::FontId::proportional(12.5), theme::TEXT_MUTED());
+                }
                 // Épingle : garde la fenêtre au-dessus des autres (allumée quand c'est le cas).
                 let tip = if **on_top { t!("Ne plus garder au premier plan", "Stop keeping on top") } else { t!("Toujours au premier plan", "Always on top") };
                 let resp = ui.interact(extra_rect, egui::Id::unique("wt_titlebar_pin"), Sense::click()).on_hover_text(tip);
@@ -93,6 +132,10 @@ fn show_inner(ctx: &egui::Context, window: Rect, mut extra: Extra) {
                     **on_top = !**on_top;
                 }
             }
+        }
+        // Cadre du système : déplacement, boutons et bords sont les siens.
+        if system {
+            return;
         }
         // Déplacement : toute la bande sauf les boutons.
         let drag = Rect::from_min_max(bar.min, Pos2::new(buttons.left() - extra_w, bar.bottom()));

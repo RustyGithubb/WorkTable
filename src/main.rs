@@ -64,10 +64,21 @@ fn options(renderer: eframe::Renderer) -> eframe::NativeOptions {
             // notification soit transparente. La fenêtre principale reste opaque (fond peint).
             .with_transparent(true)
             // Pas de barre de titre Windows : l'app dessine la sienne (déplacement, boutons, bords).
+            // Option « Fusionner avec le système » : cadre du système rétabli au chargement des
+            // préférences (`titlebar::apply_system_frame`).
             .with_decorations(false)
             // Icône de la fenêtre et de la barre des tâches.
             .with_icon(eframe::icon_data::from_png_bytes(sidebar::LOGO_PNG).unwrap_or_default()),
         renderer,
+        // Linux : X11 (XWayland sous Wayland) ; sous Wayland, saisie clavier et clics peu fiables,
+        // et pas de raccourci global. `WORKTABLE_WAYLAND=1` laisse le choix à winit.
+        #[cfg(target_os = "linux")]
+        event_loop_builder: (std::env::var_os("WORKTABLE_WAYLAND").is_none()).then(|| {
+            Box::new(|b: &mut winit::event_loop::EventLoopBuilder<eframe::UserEvent>| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                b.with_x11();
+            }) as eframe::EventLoopBuilderHook
+        }),
         ..Default::default()
     }
 }

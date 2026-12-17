@@ -523,6 +523,7 @@ impl eframe::App for WorkTableApp {
         crate::background::on_frame(ui.ctx(), &self.prefs.show_hotkey, &self.prefs.quit_key());
         crate::spell::configure(!self.prefs.spell_off, !self.prefs.spell_no_fr, !self.prefs.spell_no_en);
         crate::liquid::set_settings(ui.ctx(), self.prefs.animation);
+        crate::titlebar::apply_system_frame(ui.ctx(), self.prefs.system_frame);
         // Visionneuse d'images (avant les onglets : elle prend Échap pour elle).
         crate::lightbox::show(ui.ctx());
 
@@ -1053,7 +1054,7 @@ impl WorkTableApp {
                 .with_position([init[0], init[1]])
                 .with_inner_size([init[2], init[3]])
                 .with_min_inner_size(crate::detach::MIN_SIZE)
-                .with_decorations(false)
+                .with_decorations(crate::titlebar::system_frame())
                 .with_transparent(true)
                 .with_window_level(level);
             let mut on_top = d.on_top;
@@ -1068,6 +1069,7 @@ impl WorkTableApp {
             ctx.show_viewport_immediate(d.viewport(), builder, |ui, _class| {
                 let ctx = ui.ctx().clone();
                 let window = ui.max_rect();
+                crate::titlebar::sync_system_frame(&ctx);
                 // Image ouverte depuis cette fenêtre : la visionneuse s'affiche ici.
                 crate::lightbox::show(&ctx);
                 let margin = Margin { left: 32, right: 32, top: (crate::titlebar::HEIGHT + 6.0) as i8, bottom: 32 };

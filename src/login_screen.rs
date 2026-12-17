@@ -90,6 +90,7 @@ impl Gate {
         crate::i18n::set(prefs.language);
         theme::set_fonts(ctx, &prefs.fonts);
         theme::set_theme(ctx, prefs.theme);
+        crate::titlebar::apply_system_frame(ctx, prefs.system_frame);
         crate::sync::set_ctx(ctx);
         let account = crate::sync::Account::load();
         let mut gate = Gate {

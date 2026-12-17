@@ -216,6 +216,9 @@ pub struct Prefs {
     pub do_not_disturb: bool,
     /// Heure en haut à droite masquée (clic dessus ; réaffichable dans Réglages › Apparence).
     pub clock_hidden: bool,
+    /// « Fusionner avec le système » : cadre de fenêtre du système (coins arrondis, boutons
+    /// réduire / agrandir / fermer) au lieu de la barre de titre de l'app.
+    pub system_frame: bool,
     pub notif_event_minutes: u32,
     /// Langue de l'interface (celle du système par défaut).
     pub language: crate::i18n::Language,
