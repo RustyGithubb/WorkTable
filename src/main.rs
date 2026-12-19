@@ -91,6 +91,15 @@ fn app_creator() -> eframe::AppCreator<'static> {
         {
             notify::set_root_window(w.hwnd.get());
         }
+        // Linux (X11) : identifiant de la fenêtre principale, pour le raccourci ouvrir / cacher.
+        #[cfg(target_os = "linux")]
+        if let Ok(h) = raw_window_handle::HasWindowHandle::window_handle(cc) {
+            match h.as_raw() {
+                raw_window_handle::RawWindowHandle::Xlib(w) => background::set_x11_window(w.window as u32),
+                raw_window_handle::RawWindowHandle::Xcb(w) => background::set_x11_window(w.window.get()),
+                _ => {}
+            }
+        }
         theme::apply(&cc.egui_ctx);
         // Écran de connexion d'abord ; l'app est chargée après (voir login_screen.rs).
         Ok(Box::new(login_screen::Gate::new(&cc.egui_ctx)))

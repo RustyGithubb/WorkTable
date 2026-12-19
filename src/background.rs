@@ -4,7 +4,7 @@
 //! « Quitter WorkTable » (Réglages) l'arrête pour de bon.
 //!
 //! Une seule instance tourne à la fois : relancer l'exe rouvre celle qui est en arrière-plan.
-//! Hors Windows, la fermeture quitte l'app comme avant.
+//! Linux (X11) : de même. Ailleurs, la fermeture quitte l'app comme avant.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,8 @@ use eframe::egui::{self, Key};
 
 use crate::prefs::Hotkey;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod win;
 
@@ -44,7 +46,13 @@ pub fn single_instance() -> bool {
         let mode = crate::paths::mode();
         win::single_instance(&format!("{mode:?}"), after_update, mode == crate::paths::Mode::Development)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let after_update = std::env::args().any(|a| a == AFTER_UPDATE);
+        let mode = crate::paths::mode();
+        linux::single_instance(&format!("{mode:?}"), after_update, mode == crate::paths::Mode::Development)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     true
 }
 
@@ -52,7 +60,9 @@ pub fn single_instance() -> bool {
 pub fn start(ctx: &egui::Context, hotkey: &Hotkey, quit_key: &Hotkey) {
     #[cfg(windows)]
     win::start(ctx.clone(), code(hotkey), code(quit_key));
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    linux::start(ctx.clone(), Some(hotkey.clone()), Some(quit_key.clone()));
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = (ctx, hotkey, quit_key);
 }
 
@@ -73,14 +83,21 @@ pub fn on_frame(ctx: &egui::Context, hotkey: &Hotkey, quit_key: &Hotkey) {
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     // Hors Windows (pas de raccourci global) : « quitter » quand l'app a le clavier (pas à
     // l'image où le raccourci vient d'être choisi dans les Réglages).
+    // Linux : seulement si le raccourci global n'a pas pu être enregistré (Wayland).
+    #[cfg(target_os = "linux")]
+    let fallback = hotkey_ok(1) != Some(true);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let fallback = true;
     #[cfg(not(windows))]
-    if !paused && last.as_ref().is_some_and(|l| l.1 == *quit_key) && pressed(ctx, quit_key) {
+    if fallback && !paused && last.as_ref().is_some_and(|l| l.1 == *quit_key) && pressed(ctx, quit_key) {
         quit(ctx);
     }
     if last.as_ref() != Some(&now) {
         if last.is_some() {
             #[cfg(windows)]
             win::set_hotkeys(if paused { None } else { code(hotkey) }, if paused { None } else { code(quit_key) });
+            #[cfg(target_os = "linux")]
+            linux::set_hotkeys((!paused).then(|| hotkey.clone()), (!paused).then(|| quit_key.clone()));
         }
         *last = Some(now);
     }
@@ -101,7 +118,11 @@ fn can_hide() -> bool {
     {
         win::can_hide()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::can_hide()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
 }
 
@@ -128,19 +149,19 @@ fn start_anim(opening: bool) {
 }
 
 /// Fermeture animée demandée hors du fil de l'interface (raccourci).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn request_close() {
     CLOSE_REQ.store(true, Ordering::Relaxed);
 }
 
 /// Fermeture animée en cours ?
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn closing() -> bool {
     CLOSE_REQ.load(Ordering::Relaxed) || anim().is_some_and(|(_, opening)| !opening)
 }
 
 /// La fenêtre vient de réapparaître : animation d'ouverture (annule une fermeture en cours).
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn opened() {
     CLOSE_REQ.store(false, Ordering::Relaxed);
     start_anim(true);
@@ -254,7 +275,11 @@ pub(crate) fn hidden() -> bool {
     {
         win::is_hidden()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_hidden()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
 }
 
@@ -264,7 +289,11 @@ pub fn hide() -> bool {
     {
         win::hide()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::hide()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
 }
 
@@ -274,11 +303,21 @@ pub fn hotkey_ok(i: usize) -> Option<bool> {
     {
         win::hotkey_ok(i)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::hotkey_ok(i)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = i;
         None
     }
+}
+
+/// Linux : identifiant X11 de la fenêtre principale (raccourci ouvrir / cacher).
+#[cfg(target_os = "linux")]
+pub fn set_x11_window(id: u32) {
+    linux::set_window(id);
 }
 
 /// Raccourci « quitter WorkTable » par défaut : Ctrl+Maj+K.
@@ -292,7 +331,11 @@ pub fn show() -> bool {
     {
         win::show()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::show()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
 }
 

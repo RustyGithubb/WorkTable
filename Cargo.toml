@@ -65,6 +65,10 @@ keyring = { version = "3", features = ["linux-native-sync-persistent", "crypto-r
 tar = "0.4"
 # Démarrage forcé en X11 (main.rs) : même version que celle d'eframe.
 winit = { version = "0.30", default-features = false, features = ["x11"] }
+# Raccourcis globaux (ouvrir / cacher, quitter) sous X11 (background/linux.rs).
+global-hotkey = "0.11"
+# Raccourci ouvrir / cacher : premier plan et réduction de la fenêtre (déjà utilisé par egui).
+x11rb = "0.13"
 
 [build-dependencies]
 # Icône du fichier .exe (Explorateur Windows), à partir de assets/logo.ico.
