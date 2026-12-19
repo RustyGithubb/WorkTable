@@ -5,6 +5,13 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.5
+
+### Ajouté
+- Linux : raccourcis globaux pour ouvrir / cacher WorkTable (Ctrl+Maj+Espace par défaut) et pour le quitter. Ils se règlent dans Réglages et marchent même quand l'app n'a pas le clavier.
+- Linux : ✕ et Alt+F4 cachent la fenêtre (avec une animation) au lieu de quitter l'app. Elle continue de tourner en arrière-plan (mails, notifications), et un clic sur une notification la rouvre.
+- Linux : relancer WorkTable rouvre l'app déjà ouverte en arrière-plan au lieu d'en lancer une deuxième. Après une mise à jour, la nouvelle version attend la fermeture de l'ancienne.
+
 ## 0.7.4
 
 ### Ajouté
