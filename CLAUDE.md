@@ -38,7 +38,7 @@ Utilise-les systématiquement pendant le dev :
 
 ## Carte du code (src/)
 - main.rs, app.rs : démarrage et boucle principale
-- sidebar.rs (pastille Compte incluse), titlebar.rs, theme.rs, widgets.rs : interface commune
+- sidebar.rs (pastille Compte incluse), titlebar.rs, theme.rs, widgets.rs, matiere.rs (fond de la fenêtre : opaque, transparent, verre, aquarelle ; synchro Entraille) : interface commune
 - account_panel.rs : panneau Compte (overlay façon Ctrl+Espace : image de profil, compte NAS, compte Google, HyperPlanning)
 - avatar.rs : image du compte (photo Google, initiale ou image importée ; `config\avatar.json` et `config\avatar.png`, synchronisés)
 - tabs/ : un onglet par fichier + sous-dossier

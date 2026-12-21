@@ -17,6 +17,7 @@ mod hyperplanning;
 mod lightbox;
 mod links;
 mod liquid;
+mod matiere;
 mod login_screen;
 mod notes_store;
 mod notify;
@@ -61,7 +62,8 @@ fn options(renderer: eframe::Renderer) -> eframe::NativeOptions {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([880.0, 560.0])
             // Tampon d'image avec transparence : indispensable pour que la fenêtre du bandeau de
-            // notification soit transparente. La fenêtre principale reste opaque (fond peint).
+            // notification soit transparente, et pour la matière de la fenêtre principale (coins arrondis,
+            // transparent, verre, aquarelle : `matiere.rs`).
             .with_transparent(true)
             // Pas de barre de titre Windows : l'app dessine la sienne (déplacement, boutons, bords).
             // Option « Fusionner avec le système » : cadre du système rétabli au chargement des

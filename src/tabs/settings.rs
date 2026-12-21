@@ -44,7 +44,7 @@ impl SettingsPanel {
         self.bg.clear();
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, update: &crate::update::Updater) {
+    pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs, update: &crate::update::Updater, matiere: &crate::matiere::Matiere) {
         if std::mem::take(&mut self.pending) && !self.open {
             self.toggle(ctx);
         }
@@ -93,7 +93,7 @@ impl SettingsPanel {
                     background_card(ui, prefs);
                     spelling_card(ui, prefs);
                     data_card(ui);
-                    themes(ui, prefs);
+                    themes(ui, prefs, matiere);
                     fonts(ui, prefs);
                     animations(ui, prefs);
                     blueprint(ui, prefs);
@@ -159,19 +159,17 @@ fn spelling_card(ui: &mut egui::Ui, prefs: &mut Prefs) {
             .color(theme::TEXT_FAINT()),
         );
         ui.add_space(8.0);
+        let accent = theme::rgb(prefs.theme.palette().accent);
         let mut on = !prefs.spell_off;
-        ui.checkbox(&mut on, t!("Vérifier l'orthographe", "Check spelling"));
+        crate::matiere::interrupteur(ui, &mut on, t!("Vérifier l'orthographe", "Check spelling"), t!("Souligne les mots inconnus pendant la saisie", "Underlines unknown words as you type"), accent, true);
         prefs.spell_off = !on;
+        let mut fr = !prefs.spell_no_fr;
+        let mut en = !prefs.spell_no_en;
+        crate::matiere::interrupteur(ui, &mut fr, "Français", t!("Dictionnaire français", "French dictionary"), accent, on);
+        crate::matiere::interrupteur(ui, &mut en, "English", t!("Dictionnaire anglais", "English dictionary"), accent, on);
+        prefs.spell_no_fr = !fr;
+        prefs.spell_no_en = !en;
         ui.add_enabled_ui(on, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("Langues :", "Languages:")).color(theme::TEXT_MUTED()));
-                let mut fr = !prefs.spell_no_fr;
-                let mut en = !prefs.spell_no_en;
-                ui.checkbox(&mut fr, "Français");
-                ui.checkbox(&mut en, "English");
-                prefs.spell_no_fr = !fr;
-                prefs.spell_no_en = !en;
-            });
             let words = crate::spell::personal_words();
             ui.add_space(6.0);
             ui.label(RichText::new(tf!("Dictionnaire personnel ({})", "Personal dictionary ({})", words.len())).color(theme::TEXT_MUTED()));
@@ -742,29 +740,31 @@ fn notifications(ui: &mut egui::Ui, prefs: &mut Prefs) {
             .color(theme::TEXT_FAINT()),
         );
         ui.add_space(8.0);
-        let toggle = |ui: &mut egui::Ui, off: &mut bool, label: &str| {
+        // Réglages oui / non : interrupteurs encadrés (règle 13 du gardien-da).
+        let accent = theme::rgb(prefs.theme.palette().accent);
+        let toggle = |ui: &mut egui::Ui, off: &mut bool, label: &str, aide: &str| {
             let mut on = !*off;
-            if ui.checkbox(&mut on, label).changed() {
-                *off = !on;
-            }
+            crate::matiere::interrupteur(ui, &mut on, label, aide, accent, true);
+            *off = !on;
         };
-        toggle(ui, &mut prefs.notif_no_mail, t!("✉️  Nouveau mail reçu", "✉️  New mail received"));
-        toggle(ui, &mut prefs.notif_no_chat, t!("💬  Nouveau message Google Chat (conversations non muettes)", "💬  New Google Chat message (unmuted conversations)"));
-        toggle(ui, &mut prefs.notif_no_share, t!("📄  Document partagé avec moi sur Google Drive", "📄  Document shared with me on Google Drive"));
+        toggle(ui, &mut prefs.notif_no_mail, t!("✉️  Nouveau mail reçu", "✉️  New mail received"), "");
+        toggle(ui, &mut prefs.notif_no_chat, t!("💬  Nouveau message Google Chat", "💬  New Google Chat message"), t!("Conversations non muettes", "Unmuted conversations"));
+        toggle(ui, &mut prefs.notif_no_share, t!("📄  Document partagé avec moi", "📄  Document shared with me"), "Google Drive");
+        toggle(ui, &mut prefs.notif_no_event, t!("📅  Rendez-vous qui commence", "📅  Event starting"), t!("Rappel avant le début, avance réglable ci-dessous", "Reminder before it starts, lead time below"));
         ui.horizontal(|ui| {
-            toggle(ui, &mut prefs.notif_no_event, t!("📅  Rendez-vous qui commence dans", "📅  Event starting in"));
+            ui.label(RichText::new(t!("Avance du rappel", "Reminder lead time")).color(theme::TEXT_MUTED()));
             let mut m = if prefs.notif_event_minutes == 0 { 10 } else { prefs.notif_event_minutes };
             if ui.add_enabled(!prefs.notif_no_event, egui::DragValue::new(&mut m).range(1..=120).suffix(" min")).changed() {
                 prefs.notif_event_minutes = m;
             }
         });
-        ui.add_space(4.0);
-        toggle(ui, &mut prefs.notif_no_sound, t!("Petit son à l'arrivée d'un mail ou d'un message", "Short sound when a mail or message arrives"));
+        ui.add_space(6.0);
+        toggle(ui, &mut prefs.notif_no_sound, t!("Petit son", "Short sound"), t!("À l'arrivée d'un mail ou d'un message", "When a mail or message arrives"));
     });
 }
 
 /// Choix du thème (9 thèmes), chacun montré par un aperçu de ses couleurs.
-fn themes(ui: &mut egui::Ui, prefs: &mut Prefs) {
+fn themes(ui: &mut egui::Ui, prefs: &mut Prefs, matiere: &crate::matiere::Matiere) {
     use crate::theme::{ThemeId, rgb};
     group(ui, t!("Apparence", "Appearance"), |ui| {
         ui.label(
@@ -774,21 +774,41 @@ fn themes(ui: &mut egui::Ui, prefs: &mut Prefs) {
         );
         ui.add_space(6.0);
         let mut clock = !prefs.clock_hidden;
-        if ui.checkbox(&mut clock, t!("Heure en haut à droite (un clic dessus la masque)", "Clock at the top right (click it to hide it)")).changed() {
-            prefs.clock_hidden = !clock;
-        }
-        ui.checkbox(
+        crate::matiere::interrupteur(ui, &mut clock, t!("Heure en haut à droite", "Clock at the top right"), t!("Un clic dessus la masque", "Click it to hide it"), rgb(prefs.theme.palette().accent), true);
+        prefs.clock_hidden = !clock;
+        crate::matiere::interrupteur(
+            ui,
             &mut prefs.system_frame,
-            t!("Fusionner avec le système (cadre, coins arrondis et boutons de fenêtre du système)", "Blend in with the system (system window frame, rounded corners and buttons)"),
+            t!("Fusionner avec le système", "Blend in with the system"),
+            t!("Cadre, coins arrondis et boutons de fenêtre du système", "System window frame, rounded corners and buttons"),
+            rgb(prefs.theme.palette().accent),
+            true,
         );
-        ui.add_enabled_ui(!prefs.system_frame, |ui| {
-            ui.horizontal(|ui| {
-                use crate::prefs::WindowStyle;
-                ui.label(t!("Style de fenêtre", "Window style"));
-                ui.selectable_value(&mut prefs.window_style, WindowStyle::Windows, "Windows");
-                ui.selectable_value(&mut prefs.window_style, WindowStyle::MacCustom, "macOS Custom");
-            });
-        });
+        // Style de la barre de titre de l'app : tuiles comme le choix du thème (sans effet avec le cadre du
+        // système).
+        {
+            use crate::prefs::WindowStyle;
+            ui.add_space(14.0);
+            ui.label(RichText::new(t!("Style de fenêtre", "Window style")).strong().color(theme::TEXT()));
+            ui.label(
+                RichText::new(t!("Barre de titre et coins de la fenêtre de l'app.", "Title bar and corners of the app window."))
+                    .small()
+                    .color(theme::TEXT_FAINT()),
+            );
+            ui.add_space(8.0);
+            let accent = rgb(prefs.theme.palette().accent);
+            crate::matiere::tuiles(
+                ui,
+                &[(WindowStyle::Windows, "Windows"), (WindowStyle::MacCustom, "macOS Custom")],
+                &mut prefs.window_style,
+                accent,
+                !prefs.system_frame,
+                t!("Cadre du système : désactive « Fusionner avec le système » pour choisir.", "System frame: turn off “Blend in with the system” to choose."),
+                &|p, r, s| crate::matiere::apercu_fenetre(p, r, s == WindowStyle::MacCustom),
+            );
+        }
+        // Matière de la fenêtre (règle 13).
+        crate::matiere::reglages(ui, &mut prefs.matiere, matiere, rgb(prefs.theme.palette().accent));
         ui.add_space(10.0);
         let gap = 10.0;
         let cols = 3;

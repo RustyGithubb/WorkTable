@@ -5,6 +5,19 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.6 (2026-12-21)
+
+### Ajouté
+- Réglages › Apparence : nouvelle option « Matière », qui donne le fond de toute la fenêtre. Quatre choix à voir en direct : Opaque (fond plein), Transparent, Verre (la fenêtre laisse voir le flou du bureau, KDE sous Linux ou acrylique sous Windows 11) et Aquarelle (le fond d'écran flouté).
+- Réglages › Apparence : pour la matière Transparent ou Verre, réglage de la teinte et de son opacité. Pour l'Aquarelle, réglages du flou et des couleurs du fond d'écran.
+- Réglages › Apparence : option « Suivre la matière Entraille » pour reprendre la matière du thème Entraille (la teinte reste celle de WorkTable). Grisée si Entraille n'est pas installé.
+- La matière s'affiche aussi sur l'écran de connexion, avant de se connecter.
+
+### Changé
+- Réglages › Apparence : le « Style de fenêtre » (Windows ou macOS Custom) se choisit désormais en deux tuiles avec aperçu, comme le choix du thème.
+- Réglages : les cases à cocher sont remplacées par des interrupteurs encadrés, avec une courte explication sous chaque titre. Les interrupteurs activés prennent la couleur d'accent du thème. Ils concernent l'orthographe (et ses dictionnaires français et anglais), les notifications, l'heure, le petit son et « Fusionner avec le système ».
+- Les cartes et les panneaux gardent leur couleur : seul le fond de la fenêtre change avec la matière.
+
 ## 0.7.5
 
 ### Ajouté

@@ -231,6 +231,8 @@ pub struct Prefs {
     pub system_frame: bool,
     /// Style de la barre de titre de l'app quand `system_frame` est désactivé.
     pub window_style: WindowStyle,
+    /// Matière de la fenêtre (règle 13 : opaque, transparent, verre, aquarelle, teinte, synchro Entraille).
+    pub matiere: crate::matiere::MatierePrefs,
     pub notif_event_minutes: u32,
     /// Langue de l'interface (celle du système par défaut).
     pub language: crate::i18n::Language,

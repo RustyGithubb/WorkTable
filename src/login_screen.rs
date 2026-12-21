@@ -78,6 +78,9 @@ pub struct Gate {
     /// Images de l'app déjà dessinées sous le voile, puis début du fondu.
     reveal_frames: u32,
     reveal_start: Option<Instant>,
+    /// Matière de la fenêtre avant la connexion (règle 13) ; ensuite, celle de l'app.
+    matiere: crate::matiere::Matiere,
+    matiere_prefs: crate::matiere::MatierePrefs,
 }
 
 impl Gate {
@@ -114,6 +117,8 @@ impl Gate {
             cover: None,
             reveal_frames: 0,
             reveal_start: None,
+            matiere: Default::default(),
+            matiere_prefs: prefs.matiere.clone(),
         };
         // Redémarrage juste après une connexion réussie (autre compte, sans compte) : on ouvre.
         if crate::sync::take_unlock_marker() {
@@ -487,8 +492,10 @@ impl App for Gate {
             }
             return;
         }
-        // Avant la connexion : fond uni, rien de chargé.
-        ui.painter().rect(screen, crate::titlebar::window_corner(&ctx), theme::BG(), crate::titlebar::window_stroke(&ctx), egui::StrokeKind::Inside);
+        // Avant la connexion : fond dans la matière de l'app, rien de chargé.
+        self.matiere.update(&ctx, frame, &self.matiere_prefs);
+        self.matiere.peindre(&ctx, ui.painter(), screen, crate::titlebar::window_corner(&ctx), &self.matiere_prefs);
+        ui.painter().rect_stroke(screen, crate::titlebar::window_corner(&ctx), crate::titlebar::window_stroke(&ctx), egui::StrokeKind::Inside);
         crate::titlebar::show(&ctx, screen);
         match self.stage {
             Stage::Login => self.login_ui(&ctx, ui),

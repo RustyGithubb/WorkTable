@@ -193,6 +193,8 @@ pub struct WorkTableApp {
     avatar: crate::avatar::Avatar,
     account_panel: crate::account_panel::AccountPanel,
     settings_panel: tabs::settings::SettingsPanel,
+    /// Matière de la fenêtre principale pendant que l'app tourne (synchro, flou du système, fond d'écran).
+    matiere: crate::matiere::Matiere,
 }
 
 impl WorkTableApp {
@@ -280,6 +282,7 @@ impl WorkTableApp {
             avatar: Default::default(),
             account_panel: Default::default(),
             settings_panel: Default::default(),
+            matiere: Default::default(),
         }
     }
 }
@@ -517,7 +520,7 @@ impl eframe::App for WorkTableApp {
         self.mail.drafts.persist(current.as_ref());
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let window_rect = ui.max_rect();
         // Fermeture → arrière-plan ; raccourci global modifié dans les réglages.
         crate::background::on_frame(ui.ctx(), &self.prefs.show_hotkey, &self.prefs.quit_key());
@@ -655,8 +658,11 @@ impl eframe::App for WorkTableApp {
         // 1. L'onglet ouvert occupe toute la fenêtre.
         //    La marge gauche réserve la place de la barre flottante pour garder le contenu lisible.
         let mut out = TabOut::default();
-        // Coins arrondis et contour en style de fenêtre macOS Custom.
-        let bg = egui::Frame::new().fill(theme::BG()).corner_radius(crate::titlebar::window_corner(ui.ctx())).stroke(crate::titlebar::window_stroke(ui.ctx()));
+        // Fond : matière de la fenêtre (règle 13), peinte sous le contenu. Coins arrondis et contour en style
+        // de fenêtre macOS Custom.
+        self.matiere.update(ui.ctx(), frame, &self.prefs.matiere);
+        self.matiere.peindre(ui.ctx(), ui.painter(), window_rect, crate::titlebar::window_corner(ui.ctx()), &self.prefs.matiere);
+        let bg = egui::Frame::new().corner_radius(crate::titlebar::window_corner(ui.ctx())).stroke(crate::titlebar::window_stroke(ui.ctx()));
         egui::CentralPanel::no_frame().frame(bg.inner_margin(Margin { left: theme::CONTENT_LEFT_INSET, right: 32, top: 36, bottom: 32 })).show(ui, |ui| {
             if self.is_detached(self.current) {
                 self.detached_placeholder(ui, self.current);
@@ -738,7 +744,7 @@ impl eframe::App for WorkTableApp {
         // Panneau Compte (fond flouté, par-dessus tout le reste).
         self.account_panel.show(ui.ctx(), &mut self.avatar, &self.chat, &mut self.account, &mut self.hyperplanning);
         // Panneau Réglages (fond flouté, par-dessus tout le reste).
-        self.settings_panel.show(ui.ctx(), &mut self.prefs, &self.update);
+        self.settings_panel.show(ui.ctx(), &mut self.prefs, &self.update, &self.matiere);
 
         // Barre de titre intégrée : déplacement, réduire / agrandir / fermer, redimensionnement ;
         // plus « Ouvrir dans une fenêtre » pour l'onglet affiché.
@@ -1073,7 +1079,10 @@ impl WorkTableApp {
                 // Image ouverte depuis cette fenêtre : la visionneuse s'affiche ici.
                 crate::lightbox::show(&ctx);
                 let margin = Margin { left: 32, right: 32, top: (crate::titlebar::HEIGHT + 6.0) as i8, bottom: 32 };
-                let bg = egui::Frame::new().fill(theme::BG()).corner_radius(crate::titlebar::window_corner(&ctx)).stroke(crate::titlebar::window_stroke(&ctx));
+                // Matière de l'app : teinte et aquarelle ; pas de flou du système (fenêtre native des fenêtres
+                // détachées non accessible), le verre y est une teinte translucide.
+                self.matiere.peindre(&ctx, ui.painter(), window, crate::titlebar::window_corner(&ctx), &self.prefs.matiere);
+                let bg = egui::Frame::new().corner_radius(crate::titlebar::window_corner(&ctx)).stroke(crate::titlebar::window_stroke(&ctx));
                 egui::CentralPanel::no_frame().frame(bg.inner_margin(margin)).show(ui, |ui| {
                     // Espace propre à cette fenêtre : défilement, tailles et replis séparés des
                     // autres fenêtres du même onglet.
