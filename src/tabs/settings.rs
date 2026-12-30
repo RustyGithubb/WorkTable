@@ -161,7 +161,14 @@ fn spelling_card(ui: &mut egui::Ui, prefs: &mut Prefs) {
         ui.add_space(8.0);
         let accent = theme::rgb(prefs.theme.palette().accent);
         let mut on = !prefs.spell_off;
-        crate::matiere::interrupteur(ui, &mut on, t!("Vérifier l'orthographe", "Check spelling"), t!("Souligne les mots inconnus pendant la saisie", "Underlines unknown words as you type"), accent, true);
+        crate::matiere::interrupteur(
+            ui,
+            &mut on,
+            t!("Vérifier l'orthographe", "Check spelling"),
+            t!("Souligne les mots inconnus pendant la saisie", "Underlines unknown words as you type"),
+            accent,
+            true,
+        );
         prefs.spell_off = !on;
         let mut fr = !prefs.spell_no_fr;
         let mut en = !prefs.spell_no_en;
@@ -750,7 +757,12 @@ fn notifications(ui: &mut egui::Ui, prefs: &mut Prefs) {
         toggle(ui, &mut prefs.notif_no_mail, t!("✉️  Nouveau mail reçu", "✉️  New mail received"), "");
         toggle(ui, &mut prefs.notif_no_chat, t!("💬  Nouveau message Google Chat", "💬  New Google Chat message"), t!("Conversations non muettes", "Unmuted conversations"));
         toggle(ui, &mut prefs.notif_no_share, t!("📄  Document partagé avec moi", "📄  Document shared with me"), "Google Drive");
-        toggle(ui, &mut prefs.notif_no_event, t!("📅  Rendez-vous qui commence", "📅  Event starting"), t!("Rappel avant le début, avance réglable ci-dessous", "Reminder before it starts, lead time below"));
+        toggle(
+            ui,
+            &mut prefs.notif_no_event,
+            t!("📅  Rendez-vous qui commence", "📅  Event starting"),
+            t!("Rappel avant le début, avance réglable ci-dessous", "Reminder before it starts, lead time below"),
+        );
         ui.horizontal(|ui| {
             ui.label(RichText::new(t!("Avance du rappel", "Reminder lead time")).color(theme::TEXT_MUTED()));
             let mut m = if prefs.notif_event_minutes == 0 { 10 } else { prefs.notif_event_minutes };
@@ -774,7 +786,14 @@ fn themes(ui: &mut egui::Ui, prefs: &mut Prefs, matiere: &crate::matiere::Matier
         );
         ui.add_space(6.0);
         let mut clock = !prefs.clock_hidden;
-        crate::matiere::interrupteur(ui, &mut clock, t!("Heure en haut à droite", "Clock at the top right"), t!("Un clic dessus la masque", "Click it to hide it"), rgb(prefs.theme.palette().accent), true);
+        crate::matiere::interrupteur(
+            ui,
+            &mut clock,
+            t!("Heure en haut à droite", "Clock at the top right"),
+            t!("Un clic dessus la masque", "Click it to hide it"),
+            rgb(prefs.theme.palette().accent),
+            true,
+        );
         prefs.clock_hidden = !clock;
         crate::matiere::interrupteur(
             ui,
@@ -790,11 +809,7 @@ fn themes(ui: &mut egui::Ui, prefs: &mut Prefs, matiere: &crate::matiere::Matier
             use crate::prefs::WindowStyle;
             ui.add_space(14.0);
             ui.label(RichText::new(t!("Style de fenêtre", "Window style")).strong().color(theme::TEXT()));
-            ui.label(
-                RichText::new(t!("Barre de titre et coins de la fenêtre de l'app.", "Title bar and corners of the app window."))
-                    .small()
-                    .color(theme::TEXT_FAINT()),
-            );
+            ui.label(RichText::new(t!("Barre de titre et coins de la fenêtre de l'app.", "Title bar and corners of the app window.")).small().color(theme::TEXT_FAINT()));
             ui.add_space(8.0);
             let accent = rgb(prefs.theme.palette().accent);
             crate::matiere::tuiles(

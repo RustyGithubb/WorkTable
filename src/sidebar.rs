@@ -457,29 +457,64 @@ fn logo_glyph(ctx: &egui::Context) -> egui::TextureHandle {
     t
 }
 
+/// Paupière du logo : départ, puis trois points par courbe de Bézier (repère de `assets/logo.svg`).
+#[rustfmt::skip]
+const LOGO_PAUPIERE: &[(f32, f32)] = &[
+    (79.0, 138.0),
+    (93.0, 117.0), (110.0, 108.0), (128.0, 108.0),
+    (146.0, 108.0), (163.0, 117.0), (177.0, 138.0),
+    (163.0, 159.0), (146.0, 168.0), (128.0, 168.0),
+    (110.0, 168.0), (93.0, 159.0), (79.0, 138.0),
+];
+/// Équerres du logo, une par coin (même format).
+#[rustfmt::skip]
+const LOGO_COINS: [&[(f32, f32)]; 4] = [
+    &[
+        (62.0, 98.0),
+        (62.0, 92.0), (62.0, 88.0), (62.0, 84.0),
+        (62.0, 77.0), (67.0, 72.0), (74.0, 72.0),
+        (78.0, 72.0), (82.0, 72.0), (88.0, 72.0),
+    ],
+    &[
+        (194.0, 98.0),
+        (194.0, 92.0), (194.0, 88.0), (194.0, 84.0),
+        (194.0, 77.0), (189.0, 72.0), (182.0, 72.0),
+        (178.0, 72.0), (174.0, 72.0), (168.0, 72.0),
+    ],
+    &[
+        (62.0, 178.0),
+        (62.0, 184.0), (62.0, 188.0), (62.0, 192.0),
+        (62.0, 199.0), (67.0, 204.0), (74.0, 204.0),
+        (78.0, 204.0), (82.0, 204.0), (88.0, 204.0),
+    ],
+    &[
+        (194.0, 178.0),
+        (194.0, 184.0), (194.0, 188.0), (194.0, 192.0),
+        (194.0, 199.0), (189.0, 204.0), (182.0, 204.0),
+        (178.0, 204.0), (174.0, 204.0), (168.0, 204.0),
+    ],
+];
+
 /// Logo de l'app, dessiné en vectoriel (net à toutes les tailles) dans la couleur du texte :
-/// équerres aux coins, cadre arrondi, grille 3 × 3. Même tracé que `assets/logo.png`.
+/// œil et sa pupille entre quatre équerres. Même tracé que `assets/logo.svg`.
 pub fn paint_logo(p: &Painter, r: Rect, color: Color32) {
-    let k = r.width() / 100.0;
-    let at = |x: f32, y: f32| r.min + vec2(x * k, y * k);
-    let w = 5.0 * k;
-    let stroke = Stroke::new(w, color);
-    for (x0, y0, dx, dy) in [(8.0, 8.0, 1.0, 1.0), (92.0, 8.0, -1.0, 1.0), (8.0, 92.0, 1.0, -1.0), (92.0, 92.0, -1.0, -1.0)] {
-        let pts = [at(x0, y0 + 14.0 * dy), at(x0, y0), at(x0 + 14.0 * dx, y0)];
-        p.line_segment([pts[0], pts[1]], stroke);
-        p.line_segment([pts[1], pts[2]], stroke);
-        for q in pts {
-            p.circle_filled(q, w / 2.0, color);
+    // La forme tient dans un carré de 158 unités, à partir de (49, 59), dans le dessin de 256.
+    let k = r.width() / 158.0;
+    let at = |(x, y): (f32, f32)| r.min + vec2((x - 49.0) * k, (y - 59.0) * k);
+    let stroke = Stroke::new(12.0 * k, color);
+    for trace in std::iter::once(LOGO_PAUPIERE).chain(LOGO_COINS) {
+        let mut points = vec![at(trace[0])];
+        for i in (0..trace.len() - 1).step_by(3) {
+            let courbe = [at(trace[i]), at(trace[i + 1]), at(trace[i + 2]), at(trace[i + 3])];
+            let b = egui::epaint::CubicBezierShape::from_points_stroke(courbe, false, Color32::TRANSPARENT, stroke);
+            points.extend(b.flatten(Some(0.05)).into_iter().skip(1));
         }
-    }
-    p.rect_stroke(Rect::from_min_max(at(18.0, 18.0), at(82.0, 82.0)), CornerRadius::same((10.0 * k) as u8), stroke, egui::StrokeKind::Middle);
-    let t = (40.0 - 2.0 * 4.0) / 3.0;
-    for i in 0..3 {
-        for j in 0..3 {
-            let (x, y) = (30.0 + j as f32 * (t + 4.0), 30.0 + i as f32 * (t + 4.0));
-            p.rect_filled(Rect::from_min_max(at(x, y), at(x + t, y + t)), CornerRadius::same((2.5 * k).round() as u8), color);
+        for bout in [points[0], points[points.len() - 1]] {
+            p.circle_filled(bout, stroke.width / 2.0, color);
         }
+        p.add(egui::Shape::line(points, stroke));
     }
+    p.circle_filled(at((128.0, 138.0)), 12.0 * k, color);
 }
 
 /// Icône de la fenêtre (logo monochrome sur fond sombre arrondi).

@@ -5,6 +5,11 @@ regroupe ce qui partira dans la prochaine version. Voir « Publier une version �
 
 ## Non publié
 
+## 0.7.7 (2026-12-30)
+
+### Changé
+- Nouveau logo : un œil entre quatre équerres (fenêtre, barre latérale, icône Windows et Linux).
+
 ## 0.7.6 (2026-12-21)
 
 ### Ajouté

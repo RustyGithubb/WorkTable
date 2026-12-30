@@ -597,7 +597,10 @@ pub fn reglages(ui: &mut egui::Ui, prefs: &mut MatierePrefs, etat: &Matiere, acc
         &mut prefs.suivre_entraille,
         t!("Suivre la matière Entraille", "Follow the Entraille material"),
         if present {
-            t!("Matière, opacité, flou et saturation du thème Entraille ; la teinte reste celle de l'app.", "Material, opacity, blur and saturation of the Entraille theme; the tint stays the app's.")
+            t!(
+                "Matière, opacité, flou et saturation du thème Entraille ; la teinte reste celle de l'app.",
+                "Material, opacity, blur and saturation of the Entraille theme; the tint stays the app's."
+            )
         } else {
             t!("Entraille non installé", "Entraille not installed")
         },
