@@ -9,6 +9,8 @@ mod account_panel;
 mod app;
 mod avatar;
 mod background;
+#[cfg(target_os = "linux")]
+mod desktop_icon;
 mod detach;
 mod emoji_img;
 mod gallery;
@@ -116,6 +118,8 @@ fn main() -> eframe::Result<()> {
     if !background::single_instance() {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    desktop_icon::refresh(sidebar::LOGO_PNG);
     // Dossier des données du compte ouvert (config, data, secrets, cache) créé dès le lancement ;
     // reprise de l'ancien emplacement.
     for d in paths::ensure_dirs() {
