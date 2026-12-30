@@ -88,16 +88,11 @@ impl From<&MatierePrefs> for Valeurs {
 }
 
 /// État de la matière pendant que l'app tourne (un par fenêtre principale).
+#[derive(Default)]
 pub struct Matiere {
     sync: Synchro,
     flou: FlouSysteme,
     aquarelle: Aquarelle,
-}
-
-impl Default for Matiere {
-    fn default() -> Self {
-        Matiere { sync: Synchro::default(), flou: FlouSysteme::default(), aquarelle: Aquarelle::default() }
-    }
 }
 
 impl Matiere {
@@ -136,11 +131,11 @@ impl Matiere {
     /// Peint le fond de la fenêtre dans `rect` (sous tout le reste : à appeler avant le contenu).
     pub fn peindre(&self, ctx: &egui::Context, painter: &egui::Painter, rect: Rect, corner: CornerRadius, prefs: &MatierePrefs) {
         let v = self.valeurs(prefs);
-        if v.matiere == Kind::Aquarelle {
-            if let Some(tex) = &self.aquarelle.texture {
-                let uv = self.aquarelle.uv(ctx, rect);
-                painter.add(egui::epaint::RectShape::filled(rect, corner, Color32::WHITE).with_texture(tex.id(), uv));
-            }
+        if v.matiere == Kind::Aquarelle
+            && let Some(tex) = &self.aquarelle.texture
+        {
+            let uv = self.aquarelle.uv(ctx, rect);
+            painter.add(egui::epaint::RectShape::filled(rect, corner, Color32::WHITE).with_texture(tex.id(), uv));
         }
         painter.rect_filled(rect, corner, teinte(prefs, v));
     }
@@ -352,13 +347,16 @@ mod windows {
 /// Largeur de l'image réduite avant le flou (px).
 const LARGEUR_REDUITE: u32 = 960;
 
+/// Fond d'écran préparé : (chemin, flou, saturation, image).
+type FondPrepare = (PathBuf, u8, u32, egui::ColorImage);
+
 #[derive(Default)]
 struct Aquarelle {
     texture: Option<egui::TextureHandle>,
     /// Image chargée : (chemin, flou, saturation).
     charge: Option<(PathBuf, u8, u32)>,
     lu: Option<Instant>,
-    attente: Option<mpsc::Receiver<Option<(PathBuf, u8, u32, egui::ColorImage)>>>,
+    attente: Option<mpsc::Receiver<Option<FondPrepare>>>,
     /// Image introuvable ou illisible : repli verre.
     echec: bool,
 }
@@ -504,10 +502,8 @@ fn ini(texte: &str, groupe: &str, cle: &str) -> Option<String> {
     for l in texte.lines().map(str::trim) {
         if l.starts_with('[') {
             dedans = l == entete;
-        } else if dedans {
-            if let Some(v) = l.strip_prefix(cle).and_then(|r| r.strip_prefix('=')) {
-                return Some(v.to_string());
-            }
+        } else if dedans && let Some(v) = l.strip_prefix(cle).and_then(|r| r.strip_prefix('=')) {
+            return Some(v.to_string());
         }
     }
     None
